@@ -1,0 +1,6 @@
+{
+  "name": "Orthogon",
+  "description": "A Swiss drafting lab for evidence-based 3D spatial reasoning, mental visualization training, timed psychometric benchmarks, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
