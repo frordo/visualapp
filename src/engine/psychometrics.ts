@@ -156,7 +156,7 @@ export function scoreDomainTrials(trials: TrialRecord[]): number {
     const speedRatio = Math.max(0, Math.min(1, 1 - t.reactionTimeMs / Math.max(1, t.timeLimitMs)));
     // Only award full speed bonus on accurate/mostly accurate responses to discourage guessing
     const speedComponent = t.partialScore >= 0.5 ? speedRatio * 14 * t.partialScore : 0;
-    const tierBonus = t.partialScore >= 0.75 ? ((t.tier - 1) / 2) * 8 : 0;
+    const tierBonus = t.partialScore >= 0.75 ? ((t.tier - 1) / 3) * 8 : 0;
     totalScore += Math.min(100, accuracyComponent + speedComponent + tierBonus);
   }
 
@@ -225,21 +225,18 @@ export function buildBenchmarkSession(
 }
 
 /**
- * Adaptive 2-up / 1-down staircase targeting ~75-80% desirable difficulty.
+ * Adaptive 2-up / 1-down staircase targeting ~75-80% desirable difficulty up to Tier 4 Master.
  */
 export function nextAdaptiveTier(
   currentTier: DifficultyTier,
   recentOutcomes: boolean[],
 ): DifficultyTier {
   const window = recentOutcomes.slice(-4);
-  if (window.length >= 3) {
-    const last3 = window.slice(-3);
-    if (last3.every(Boolean) && currentTier < 3) {
-      return (currentTier + 1) as DifficultyTier;
-    }
-  }
   if (window.length >= 2) {
     const last2 = window.slice(-2);
+    if (last2.every(Boolean) && currentTier < 4) {
+      return (currentTier + 1) as DifficultyTier;
+    }
     if (last2.every((x) => !x) && currentTier > 1) {
       return (currentTier - 1) as DifficultyTier;
     }

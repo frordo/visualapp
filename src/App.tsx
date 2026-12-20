@@ -16,15 +16,16 @@ import {
 import { BenchmarksOverview } from './components/views/BenchmarksOverview';
 import { DrillsDirectoryView } from './components/views/DrillsDirectoryView';
 import { AnalyticsView } from './components/views/AnalyticsView';
-import { ScienceProtocolView } from './components/views/ScienceProtocolView';
 import { BenchmarkRunner } from './components/session/BenchmarkRunner';
 import { PracticeDrillRunner } from './components/session/PracticeDrillRunner';
 
-const NAV_ITEMS: { id: Exclude<AppView, 'active_benchmark' | 'active_drill'>; label: string }[] = [
-  { id: 'benchmarks', label: 'Benchmarks' },
-  { id: 'drills', label: 'Drills' },
-  { id: 'analytics', label: 'Analytics' },
-  { id: 'science', label: 'Science' },
+const NAV_ITEMS: {
+  id: Exclude<AppView, 'active_benchmark' | 'active_drill'>;
+  label: string;
+}[] = [
+  { id: 'benchmarks', label: 'Overview' },
+  { id: 'drills', label: 'Practice' },
+  { id: 'analytics', label: 'History' },
 ];
 
 export default function App() {
@@ -39,16 +40,6 @@ export default function App() {
   useEffect(() => {
     saveStore(store);
   }, [store]);
-
-  const handleToggleVividness = useCallback((enabled: boolean) => {
-    setStore((prev) => ({
-      ...prev,
-      preferences: {
-        ...prev.preferences,
-        collectVividness: enabled,
-      },
-    }));
-  }, []);
 
   const handleStartBenchmark = useCallback(() => {
     setView('active_benchmark');
@@ -94,22 +85,19 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
-      {/* Top Bar Contract: 1-row, 3-zone header (Brand · 4 Nav Links · 1 Primary Action) */}
       <header className="sticky top-0 z-30 bg-paper/95 border-b border-rule">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line wordmark */}
           <button
             type="button"
             onClick={() => navigateTab('benchmarks')}
-            className="text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0 hover:text-blueprint transition-colors"
+            className="text-lg font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 hover:text-blueprint transition-colors"
           >
             Orthogon
           </button>
 
-          {/* Zone 2: 4 clean single-line text links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-7 text-sm"
           >
             {NAV_ITEMS.map((item) => {
               const active =
@@ -123,7 +111,7 @@ export default function App() {
                   onClick={() => navigateTab(item.id)}
                   className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
                     active
-                      ? 'text-ink border-blueprint font-semibold'
+                      ? 'text-ink border-blueprint font-medium'
                       : 'text-ink-muted border-transparent hover:text-ink hover:border-rule-strong'
                   }`}
                 >
@@ -133,19 +121,17 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary CTA */}
           <div className="shrink-0">
             <button
               type="button"
               onClick={handleStartBenchmark}
-              className="px-4 py-2 text-xs font-semibold bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap shrink-0"
+              className="px-4 py-2 text-xs font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap shrink-0"
             >
-              Start Benchmark
+              Start mixed set
             </button>
           </div>
         </div>
 
-        {/* Compact mobile navigation row (stays well under 15% mobile height) */}
         <nav
           aria-label="Mobile navigation"
           className="md:hidden border-t border-rule bg-paper px-4 flex items-center justify-between gap-2 overflow-x-auto"
@@ -160,9 +146,9 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateTab(item.id)}
-                className={`py-2.5 px-1 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-2.5 px-1 text-xs whitespace-nowrap shrink-0 border-b-2 ${
                   active
-                    ? 'text-ink border-blueprint font-semibold'
+                    ? 'text-ink border-blueprint font-medium'
                     : 'text-ink-muted border-transparent'
                 }`}
               >
@@ -173,7 +159,6 @@ export default function App() {
         </nav>
       </header>
 
-      {/* Main Content Stage */}
       <main className="flex-1">
         {view === 'benchmarks' && (
           <BenchmarksOverview
@@ -188,7 +173,6 @@ export default function App() {
           <DrillsDirectoryView
             store={store}
             onStartDrill={handleStartDrill}
-            onToggleVividness={handleToggleVividness}
           />
         )}
 
@@ -204,17 +188,8 @@ export default function App() {
           />
         )}
 
-        {view === 'science' && (
-          <ScienceProtocolView
-            onStartBenchmark={handleStartBenchmark}
-            onStartDrill={handleStartDrill}
-          />
-        )}
-
         {view === 'active_benchmark' && (
           <BenchmarkRunner
-            collectVividness={store.preferences.collectVividness}
-            onToggleVividness={handleToggleVividness}
             onComplete={handleBenchmarkComplete}
             onCancel={() => navigateTab('benchmarks')}
           />
@@ -224,35 +199,22 @@ export default function App() {
           <PracticeDrillRunner
             initialDomain={activeDrillDomain}
             adaptiveState={store.adaptive}
-            collectVividness={store.preferences.collectVividness}
             onRecordTrial={handleRecordPracticeTrial}
             onBack={() => navigateTab('drills')}
           />
         )}
       </main>
 
-      {/* Quiet Editorial Footer */}
       <footer className="border-t border-rule bg-paper mt-12">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-4 text-xs text-ink-muted">
-          <span>
-            Orthogon Spatial Reasoning &amp; Visualization Lab · Static Client-Side Edition
-          </span>
-          <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => navigateTab('science')}
-              className="hover:text-ink transition-colors"
-            >
-              Research Basis
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTab('analytics')}
-              className="hover:text-ink transition-colors"
-            >
-              Backup &amp; Export
-            </button>
-          </div>
+          <span>Orthogon · Progress is saved locally in your browser</span>
+          <button
+            type="button"
+            onClick={() => navigateTab('analytics')}
+            className="hover:text-ink transition-colors"
+          >
+            Export or import backup
+          </button>
         </div>
       </footer>
     </div>

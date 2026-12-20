@@ -10,27 +10,37 @@ import {
 
 interface NetTemplate {
   name: string;
-  coords: [number, number][]; // [gx, gy] where +gx is right, +gy is down in 2D SVG
+  coords: [number, number][];
 }
 
-// All classic valid hexomino cube nets (11 standard unfoldings)
 const HEXOMINO_NETS: NetTemplate[] = [
   { name: 'Cross Net (1-4-1)', coords: [[1, 0], [0, 1], [1, 1], [2, 1], [3, 1], [1, 2]] },
   { name: 'Offset Cross (1-4-1)', coords: [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [2, 2]] },
   { name: 'T-Net (1-4-1)', coords: [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [0, 2]] },
   { name: 'Stair Net (2-3-1)', coords: [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [2, 2]] },
+  { name: 'Offset Wing (2-3-1)', coords: [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [3, 2]] },
   { name: 'Z-Ribbon (3-3)', coords: [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1]] },
   { name: 'Double Step (2-2-2)', coords: [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [3, 2]] },
-  { name: 'Offset Wing (2-3-1)', coords: [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [3, 2]] },
+  { name: 'Hook Net (1-3-2)', coords: [[0, 0], [0, 1], [1, 1], [2, 1], [2, 2], [3, 2]] },
 ];
 
-const PATTERNS: FacePatternType[] = [
+const STANDARD_PATTERNS: FacePatternType[] = [
   'diagonal',
   'circle',
   'half',
   'corner',
   'cross',
   'bars',
+];
+
+// Zero rotational symmetry (all 4 quarter-turns look strictly distinct!)
+const DIRECTIONAL_MASTER_PATTERNS: FacePatternType[] = [
+  'arrow',
+  'l_bracket',
+  't_mark',
+  'half',
+  'corner',
+  'diagonal',
 ];
 
 function dot(a: Vec3, b: Vec3): number {
@@ -47,28 +57,14 @@ function vecEq(a: Vec3, b: Vec3): boolean {
 
 export interface FoldedFaceFrame {
   face: NetFaceSpec;
-  // Outward normal of the face on the folded cube
   normal: Vec3;
-  // 3D direction of the face's local 2D +X (right) vector
   right: Vec3;
-  // 3D direction of the face's local 2D +Y (down) vector
   down: Vec3;
 }
 
-/**
- * Exactly folds any connected 2D hexomino net into a 3D unit cube.
- * When folding inward ("away" from the viewer, so the printed 2D faces remain on the OUTSIDE of the cube):
- * - Root face starts on the Front (+Z): normal=(0,0,1), right=(1,0,0), down=(0,-1,0)
- * - Neighbor at (+1, 0) [Right]: folds away by 90 deg around edge => new normal=right, new right=-normal, new down=down
- * - Neighbor at (-1, 0) [Left]: new normal=-right, new right=normal, new down=down
- * - Neighbor at (0, +1) [Down]: new normal=down, new right=right, new down=-normal
- * - Neighbor at (0, -1) [Up]: new normal=-down, new right=right, new down=normal
- */
 export function foldCubeNetExact(faces: NetFaceSpec[]): FoldedFaceFrame[] {
   const byCoord = new Map<string, NetFaceSpec>();
-  for (const f of faces) {
-    byCoord.set(`${f.gx},${f.gy}`, f);
-  }
+  for (const f of faces) byCoord.set(`${f.gx},${f.gy}`, f);
 
   const root = faces[0];
   const frames = new Map<number, FoldedFaceFrame>();
@@ -125,26 +121,23 @@ export function foldCubeNetExact(faces: NetFaceSpec[]): FoldedFaceFrame[] {
   return Array.from(frames.values());
 }
 
-/**
- * Computes how many 90-degree clockwise rotations are needed when drawing `frame`
- * onto a target isometric cube face whose canonical SVG +X is `targetRight` and SVG +Y is `targetDown`.
- */
 function computeQuarterRotationForView(
   frame: FoldedFaceFrame,
   targetRight: Vec3,
   targetDown: Vec3,
 ): number {
-  // Find how frame's local (right, down) maps onto (targetRight, targetDown):
-  // If frame.right == targetRight and frame.down == targetDown => 0 deg
-  // If rotated 90 deg CW: original right points along targetDown => frame.right == targetDown
-  // If rotated 180 deg: frame.right == -targetRight
-  // If rotated 270 deg CW: frame.right == -targetDown
   let viewRot = 0;
   if (vecEq(frame.right, targetRight) && vecEq(frame.down, targetDown)) {
     viewRot = 0;
-  } else if (vecEq(frame.right, targetDown) && vecEq(frame.down, neg(targetRight))) {
+  } else if (
+    vecEq(frame.right, targetDown) &&
+    vecEq(frame.down, neg(targetRight))
+  ) {
     viewRot = 1;
-  } else if (vecEq(frame.right, neg(targetRight)) && vecEq(frame.down, neg(targetDown))) {
+  } else if (
+    vecEq(frame.right, neg(targetRight)) &&
+    vecEq(frame.down, neg(targetDown))
+  ) {
     viewRot = 2;
   } else {
     viewRot = 3;
@@ -152,7 +145,6 @@ function computeQuarterRotationForView(
   return (frame.face.rotationQuarter + viewRot) % 4;
 }
 
-// All 24 valid (Top, Front, Right) corner triples of a 3D cube in right-handed space
 function getAllValidCornerTriples(frames: FoldedFaceFrame[]) {
   const cross = (a: Vec3, b: Vec3): Vec3 => [
     a[1] * b[2] - a[2] * b[1],
@@ -170,25 +162,20 @@ function getAllValidCornerTriples(frames: FoldedFaceFrame[]) {
   for (const front of frames) {
     for (const top of frames) {
       if (dot(front.normal, top.normal) !== 0) continue;
-      // Right-handed cube corner: right = top x front (since front=+Z, top=+Y => top x front = +X? Wait: Y x Z = +X! Yes!)
       const rightNormal = cross(top.normal, front.normal);
       const right = frames.find((f) => vecEq(f.normal, rightNormal));
       if (!right) continue;
 
-      // Canonical 2D face orientation for isometric cube rendering:
-      // Front face (facing viewer-left): +X points toward rightNormal, +Y points down (-top.normal)
       const frontRot = computeQuarterRotationForView(
         front,
         right.normal,
         neg(top.normal),
       );
-      // Right face (facing viewer-right): +X points back (-front.normal), +Y points down (-top.normal)
       const rightRot = computeQuarterRotationForView(
         right,
         neg(front.normal),
         neg(top.normal),
       );
-      // Top face: +X points right (right.normal), +Y points toward front (front.normal)
       const topRot = computeQuarterRotationForView(
         top,
         right.normal,
@@ -229,7 +216,6 @@ function viewSignature(v: {
   right: CubeFaceRender;
 }): string {
   const norm = (f: CubeFaceRender) => {
-    // Account for pattern rotational symmetry so visually identical rotations share a signature
     let r = f.rotationQuarter % 4;
     if (f.pattern === 'circle' || f.pattern === 'cross') r = 0;
     if (f.pattern === 'diagonal' || f.pattern === 'bars') r = r % 2;
@@ -254,13 +240,17 @@ export function generateCubeFoldingProblem(
     tier === 1
       ? HEXOMINO_NETS.slice(0, 3)
       : tier === 2
-        ? HEXOMINO_NETS.slice(1, 5)
-        : HEXOMINO_NETS.slice(3);
+        ? HEXOMINO_NETS.slice(2, 5)
+        : tier === 3
+          ? HEXOMINO_NETS.slice(3, 7)
+          : HEXOMINO_NETS.slice(5);
   const template = netPool[Math.floor(Math.random() * netPool.length)];
-  const shuffledPatterns = shuffle(PATTERNS);
+  const shuffledPatterns = shuffle(
+    tier >= 3 ? DIRECTIONAL_MASTER_PATTERNS : STANDARD_PATTERNS,
+  );
 
-  // Pick 2 accent cobalt faces for clarity and tracking
-  const accentIndices = new Set<number>([0, 3]);
+  // Tier 1-2 give two cobalt anchor faces; Tier 3-4 are monochrome ink
+  const accentIndices = tier <= 2 ? new Set<number>([0, 3]) : new Set<number>();
   const faces: NetFaceSpec[] = template.coords.map(([gx, gy], idx) => ({
     id: idx,
     gx,
@@ -274,17 +264,21 @@ export function generateCubeFoldingProblem(
   const allValid = getAllValidCornerTriples(foldedFrames);
   const validSignatures = new Set(allValid.map((v) => viewSignature(v.render)));
 
-  // Prefer a target corner that has at least 2 asymmetric directional faces for higher rigor
-  const asymmetricPatterns = new Set<FacePatternType>(['half', 'corner', 'diagonal', 'bars']);
+  const strictlyDirectional = new Set<FacePatternType>([
+    'arrow',
+    'l_bracket',
+    't_mark',
+    'half',
+    'corner',
+  ]);
   const richCorners = allValid.filter((c) => {
     const count = [c.top, c.front, c.right].filter((x) =>
-      asymmetricPatterns.has(x.face.pattern),
+      strictlyDirectional.has(x.face.pattern),
     ).length;
-    return count >= 2;
+    return count >= (tier >= 3 ? 3 : 2);
   });
-  const chosen = (richCorners.length > 0 ? richCorners : allValid)[
-    Math.floor(Math.random() * (richCorners.length > 0 ? richCorners.length : allValid.length))
-  ];
+  const pool = richCorners.length > 0 ? richCorners : allValid;
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
 
   const distractors: FoldedCubeView[] = [];
   const usedSigs = new Set<string>([viewSignature(chosen.render)]);
@@ -305,94 +299,115 @@ export function generateCubeFoldingProblem(
     return true;
   };
 
-  // Distractor 1: Opposite face illegally placed adjacent (replace right with opposite of front)
-  const oppFront = foldedFrames.find((f) => vecEq(f.normal, neg(chosen.front.normal)));
-  if (oppFront) {
+  if (tier >= 3) {
+    // Tier 3-4 Master distractors: EVERY distractor uses legally adjacent faces —
+    // errors are strictly subtle 90°/180° pattern orientation twists or chiral swaps!
+    // 1. Subtle 90° rotation error on Front face
     tryAddDistractor(
-      {
-        top: { ...chosen.render.top },
-        front: { ...chosen.render.front },
-        right: {
-          pattern: oppFront.face.pattern,
-          rotationQuarter: Math.floor(Math.random() * 4),
-          accent: oppFront.face.accent,
-        },
-      },
-      'Opposite faces cannot touch on a folded cube.',
-    );
-  }
-
-  // Distractor 2: Chirality swap (swap front and right faces, breaking 3D handedness)
-  tryAddDistractor(
-    {
-      top: { ...chosen.render.top },
-      front: { ...chosen.render.right },
-      right: { ...chosen.render.front },
-    },
-    'Front and right faces are mirrored relative to the folded net.',
-  );
-
-  // Distractor 3: Pattern orientation error on one asymmetric face (rotated 90° or 180°)
-  for (const delta of [1, 2, 3]) {
-    if (distractors.length >= 3) break;
-    const ok1 = tryAddDistractor(
       {
         top: { ...chosen.render.top },
         front: {
           ...chosen.render.front,
-          rotationQuarter: (chosen.render.front.rotationQuarter + delta) % 4,
+          rotationQuarter: (chosen.render.front.rotationQuarter + 1) % 4,
         },
         right: { ...chosen.render.right },
       },
-      'The front face marking rotates into a different orientation when folded.',
+      'Front face pattern is rotated 90° out of alignment.',
     );
-    if (ok1) break;
-    const ok2 = tryAddDistractor(
+    // 2. Subtle 90° or 180° rotation error on Top face
+    tryAddDistractor(
       {
         top: {
           ...chosen.render.top,
-          rotationQuarter: (chosen.render.top.rotationQuarter + delta) % 4,
+          rotationQuarter: (chosen.render.top.rotationQuarter + (tier === 4 ? 1 : 2)) % 4,
         },
         front: { ...chosen.render.front },
         right: { ...chosen.render.right },
       },
-      'The top face pattern orientation conflicts with the folded crease.',
+      'Top face marking orientation conflicts with the folded crease.',
     );
-    if (ok2) break;
-  }
-
-  // Distractor 4 fallback: Opposite of top placed on front
-  const oppTop = foldedFrames.find((f) => vecEq(f.normal, neg(chosen.top.normal)));
-  if (distractors.length < 3 && oppTop) {
-    tryAddDistractor(
-      {
-        top: { ...chosen.render.top },
-        front: {
-          pattern: oppTop.face.pattern,
-          rotationQuarter: 0,
-          accent: oppTop.face.accent,
+    // 3. Subtle 90° rotation error on Right face OR chiral handedness swap
+    if (tier === 4) {
+      tryAddDistractor(
+        {
+          top: { ...chosen.render.top },
+          front: { ...chosen.render.front },
+          right: {
+            ...chosen.render.right,
+            rotationQuarter: (chosen.render.right.rotationQuarter + 3) % 4,
+          },
         },
-        right: { ...chosen.render.right },
-      },
-      'Top and front faces shown here are actually on opposite sides of the cube.',
+        'Right face marking is rotated 90° off from the true crease fold.',
+      );
+    }
+    if (distractors.length < 3) {
+      tryAddDistractor(
+        {
+          top: { ...chosen.render.top },
+          front: { ...chosen.render.right },
+          right: { ...chosen.render.front },
+        },
+        'Front and right faces have reversed 3D handedness (folded inside-out).',
+      );
+    }
+  } else {
+    // Tier 1-2 mix opposite-face, chiral swap, and rotation errors
+    const oppFront = foldedFrames.find((f) =>
+      vecEq(f.normal, neg(chosen.front.normal)),
     );
-  }
-
-  // Ensure strictly 3 distractors
-  while (distractors.length < 3) {
-    const f1 = foldedFrames[Math.floor(Math.random() * 6)];
-    const f2 = foldedFrames[Math.floor(Math.random() * 6)];
-    const f3 = foldedFrames[Math.floor(Math.random() * 6)];
-    if (f1.face.id === f2.face.id || f2.face.id === f3.face.id || f1.face.id === f3.face.id) {
-      continue;
+    if (oppFront) {
+      tryAddDistractor(
+        {
+          top: { ...chosen.render.top },
+          front: { ...chosen.render.front },
+          right: {
+            pattern: oppFront.face.pattern,
+            rotationQuarter: Math.floor(Math.random() * 4),
+            accent: oppFront.face.accent,
+          },
+        },
+        'Opposite faces cannot touch on a folded cube.',
+      );
     }
     tryAddDistractor(
       {
-        top: { pattern: f1.face.pattern, rotationQuarter: 0, accent: f1.face.accent },
-        front: { pattern: f2.face.pattern, rotationQuarter: 1, accent: f2.face.accent },
-        right: { pattern: f3.face.pattern, rotationQuarter: 2, accent: f3.face.accent },
+        top: { ...chosen.render.top },
+        front: { ...chosen.render.right },
+        right: { ...chosen.render.front },
       },
-      'Face adjacency or pattern orientation does not match the folded net.',
+      'Front and right faces are mirrored relative to the folded net.',
+    );
+    for (const delta of [1, 2, 3]) {
+      if (distractors.length >= 3) break;
+      tryAddDistractor(
+        {
+          top: { ...chosen.render.top },
+          front: {
+            ...chosen.render.front,
+            rotationQuarter: (chosen.render.front.rotationQuarter + delta) % 4,
+          },
+          right: { ...chosen.render.right },
+        },
+        'The front face marking rotates into a different orientation when folded.',
+      );
+    }
+  }
+
+  // Fallback rotation tweaks if still < 3
+  for (let d = 1; d <= 3 && distractors.length < 3; d++) {
+    tryAddDistractor(
+      {
+        top: {
+          ...chosen.render.top,
+          rotationQuarter: (chosen.render.top.rotationQuarter + d) % 4,
+        },
+        front: {
+          ...chosen.render.front,
+          rotationQuarter: (chosen.render.front.rotationQuarter + 1) % 4,
+        },
+        right: { ...chosen.render.right },
+      },
+      'Face orientations conflict with the folded creases.',
     );
   }
 
@@ -410,7 +425,9 @@ export function generateCubeFoldingProblem(
     domain: 'cube_folding',
     tier,
     prompt:
-      'Mentally fold the 2D net away from you so the markings stay on the outside. Select the single valid 3D cube.',
+      tier >= 3
+        ? 'Fold the net away from you so markings stay on the outside. Watch exact directional orientations—all distractors use tricky crease rotations or mirrored folds.'
+        : 'Mentally fold the 2D net away from you so the markings stay on the outside. Select the single valid 3D cube.',
     netName: template.name,
     faces,
     candidates,

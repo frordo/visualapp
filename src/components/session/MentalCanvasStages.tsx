@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCcw, Check, Eye } from 'lucide-react';
+import { RotateCcw, Check, Eye, ArrowRight } from 'lucide-react';
 import {
   BlindGridProblem,
   CardinalHeading,
@@ -13,11 +13,12 @@ export interface CanvasSubmissionResult {
 }
 
 // =========================================================================
-// 1. Mental Whiteboard: Inspect -> Hold (+ Transform) -> Reconstruct -> Proof
+// 1. Grid Memory & Transform
 // =========================================================================
 interface MentalWhiteboardStageProps {
   problem: MentalWhiteboardProblem;
   mode: 'benchmark' | 'practice';
+  untimed?: boolean;
   submitted: boolean;
   forceSubmitSignal: number;
   onReadyForResponse: () => void;
@@ -27,6 +28,7 @@ interface MentalWhiteboardStageProps {
 export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
   problem,
   mode,
+  untimed = false,
   submitted,
   forceSubmitSignal,
   onReadyForResponse,
@@ -46,12 +48,16 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
     [problem],
   );
 
-  // Reset on new problem
+  // Reset on new problem or timing mode change
   useEffect(() => {
     setPhase('inspect');
     setPhaseProgress(0);
     setSelected(new Set());
     setShowOriginalOverlay(false);
+
+    if (untimed) {
+      return;
+    }
 
     const start = performance.now();
     let raf = 0;
@@ -80,7 +86,7 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [problem.id]);
+  }, [problem.id, untimed]);
 
   // Handle timeout submission from parent
   useEffect(() => {
@@ -88,6 +94,12 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
       handleFinalize();
     }
   }, [forceSubmitSignal]);
+
+  const handleUntimedStartDraw = () => {
+    setPhase('reconstruct');
+    setPhaseProgress(1);
+    onReadyForResponse();
+  };
 
   const toggleCell = (r: number, c: number) => {
     if (phase !== 'reconstruct' || submitted) return;
@@ -113,8 +125,8 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
       correct: passed,
       partialScore: Number(iou.toFixed(3)),
       summaryText: exact
-        ? `Exact match (${intersection}/${targetSet.size} cells, 100% precision).`
-        : `${intersection}/${targetSet.size} target cells matched (${Math.round(iou * 100)}% spatial IoU).`,
+        ? `Matched all ${intersection} of ${targetSet.size} squares.`
+        : `Matched ${intersection} of ${targetSet.size} squares (${Math.round(iou * 100)}% overlap).`,
     };
   };
 
@@ -127,26 +139,29 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Main Mental Canvas Stage */}
       <div className="lg:col-span-7 border border-rule bg-white p-5">
         <div className="flex items-center justify-between gap-4 pb-3 mb-4 border-b border-rule">
-          <div className="text-xs font-mono text-ink-muted">
-            {phase === 'inspect' && 'Phase 1 of 3 · Inspect Pattern'}
-            {phase === 'hold' && 'Phase 2 of 3 · Hold Mental Afterimage'}
+          <div className="text-xs text-ink-muted">
+            {phase === 'inspect' &&
+              (untimed ? 'Step 1 of 2 · Study the pattern' : 'Step 1 of 3 · Study the pattern')}
+            {phase === 'hold' && 'Step 2 of 3 · Hold the pattern in mind'}
             {phase === 'reconstruct' &&
               (submitted
-                ? 'Verification · Spatial Overlay'
-                : 'Phase 3 of 3 · Reconstruct on Drafting Grid')}
+                ? 'Result overlay'
+                : untimed
+                  ? 'Step 2 of 2 · Click the answer squares'
+                  : 'Step 3 of 3 · Click the answer squares')}
           </div>
-          <div className="text-xs font-mono tabular-nums text-ink">
+          <div className="text-xs tabular-nums text-ink">
             {phase === 'reconstruct'
-              ? `${selected.size} / ${problem.targetCells.length} cells plotted`
-              : `${Math.round((1 - phaseProgress) * 100)}% remaining`}
+              ? `${selected.size} of ${problem.targetCells.length} selected`
+              : untimed
+                ? 'No timer'
+                : `${Math.round((1 - phaseProgress) * 100)}% left`}
           </div>
         </div>
 
-        {/* Phase progress rule */}
-        {phase !== 'reconstruct' && (
+        {!untimed && phase !== 'reconstruct' && (
           <div className="w-full h-1 bg-parchment mb-5 overflow-hidden">
             <div
               className={`h-full transition-none ${
@@ -157,7 +172,6 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
           </div>
         )}
 
-        {/* Active Grid or Blank Hold Canvas */}
         <div className="w-full min-h-[300px] sm:min-h-[340px] flex flex-col items-center justify-center drafting-grid border border-rule p-5">
           {phase === 'hold' ? (
             <div className="text-center max-w-sm py-8">
@@ -165,11 +179,11 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
                 <div className="absolute inset-x-0 top-1/2 h-px bg-ink-muted" />
                 <div className="absolute inset-y-0 left-1/2 w-px bg-ink-muted" />
               </div>
-              <p className="text-sm font-semibold text-ink mb-1.5">
+              <p className="text-sm font-medium text-ink mb-1.5">
                 {problem.transformLabel}
               </p>
               <p className="text-xs text-ink-muted">
-                Keep the geometry projected on your mental whiteboard until the grid unlocks.
+                Keep the shape in mind until the grid appears.
               </p>
             </div>
           ) : (
@@ -199,23 +213,17 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
                   } else if (showOriginalOverlay) {
                     cellClasses = isSource ? 'bg-ink/85' : 'bg-white';
                   } else {
-                    // Verification overlay
                     if (isTarget && isSelected) {
                       cellClasses = 'bg-verified text-white';
                       cellContent = <Check className="w-4 h-4" />;
                     } else if (isTarget && !isSelected) {
                       cellClasses =
                         'bg-amber-soft ring-2 ring-inset ring-amber-lab text-amber-lab';
-                      cellContent = (
-                        <span className="text-[10px] font-mono font-semibold">
-                          MISS
-                        </span>
-                      );
+                      cellContent = <span className="text-[11px]">Miss</span>;
                     } else if (!isTarget && isSelected) {
-                      cellClasses = 'bg-crimson-soft ring-2 ring-inset ring-crimson text-crimson';
-                      cellContent = (
-                        <span className="text-xs font-mono font-semibold">✕</span>
-                      );
+                      cellClasses =
+                        'bg-crimson-soft ring-2 ring-inset ring-crimson text-crimson';
+                      cellContent = <span className="text-xs">×</span>;
                     }
                   }
 
@@ -238,12 +246,9 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
         </div>
       </div>
 
-      {/* Right Control & Directive Deck */}
       <div className="lg:col-span-5 space-y-4">
         <div className="border border-rule bg-white p-5">
-          <p className="text-xs font-mono text-ink-muted mb-1">
-            Transformation Directive
-          </p>
+          <p className="text-xs text-ink-muted mb-1">Task</p>
           <p className="text-base font-semibold text-ink mb-2">
             {problem.transformLabel}
           </p>
@@ -251,6 +256,22 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
             {problem.prompt}
           </p>
         </div>
+
+        {untimed && phase === 'inspect' && !submitted && (
+          <div className="border border-rule bg-white p-5 space-y-3">
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Take as long as you need to study the blue squares. When you are ready, hide the pattern and draw the result.
+            </p>
+            <button
+              type="button"
+              onClick={handleUntimedStartDraw}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap"
+            >
+              Hide pattern and draw
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {phase === 'reconstruct' && !submitted && (
           <div className="border border-rule bg-white p-5 space-y-3">
@@ -261,23 +282,21 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-rule bg-paper text-ink hover:bg-parchment transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Clear Grid
+                Clear grid
               </button>
               <button
                 type="button"
                 onClick={handleFinalize}
                 disabled={selected.size === 0}
-                className="px-5 py-2.5 text-sm font-semibold bg-blueprint text-white hover:bg-blueprint-dark transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                className="px-5 py-2.5 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
               >
-                Submit Reconstruction
+                Check answer
               </button>
             </div>
             <p className="text-xs text-ink-muted">
-              Click squares to toggle cells on the {n}×{n} drafting plate. Target contains{' '}
-              <span className="font-mono font-medium text-ink">
-                {problem.targetCells.length}
-              </span>{' '}
-              active cells.
+              Click squares on the {n}×{n} grid. There are{' '}
+              <span className="tabular-nums text-ink">{problem.targetCells.length}</span>{' '}
+              squares in the answer.
             </p>
           </div>
         )}
@@ -306,8 +325,8 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
               >
                 <Eye className="w-3.5 h-3.5" />
                 {showOriginalOverlay
-                  ? 'Show Transformed Solution'
-                  : 'Inspect Original Source Pattern'}
+                  ? 'Show answer pattern'
+                  : 'Show starting pattern'}
               </button>
             )}
           </div>
@@ -318,11 +337,12 @@ export const MentalWhiteboardStage: React.FC<MentalWhiteboardStageProps> = ({
 };
 
 // =========================================================================
-// 2. Blind Grid Spatial Updating: Inspect -> Stepping (Blind) -> Plot -> Proof
+// 2. Hidden Grid Path
 // =========================================================================
 interface BlindGridStageProps {
   problem: BlindGridProblem;
   mode: 'benchmark' | 'practice';
+  untimed?: boolean;
   submitted: boolean;
   forceSubmitSignal: number;
   onReadyForResponse: () => void;
@@ -339,6 +359,7 @@ const HEADING_ROTATION_DEG: Record<CardinalHeading, number> = {
 export const BlindGridStage: React.FC<BlindGridStageProps> = ({
   problem,
   mode,
+  untimed = false,
   submitted,
   forceSubmitSignal,
   onReadyForResponse,
@@ -357,6 +378,10 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
     setPhase('inspect');
     setActiveStepIdx(-1);
     setPickedCell(null);
+
+    if (untimed) {
+      return;
+    }
 
     const timers: number[] = [];
     let t = problem.inspectDurationMs;
@@ -382,7 +407,38 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
     return () => {
       for (const id of timers) clearTimeout(id);
     };
-  }, [problem.id]);
+  }, [problem.id, untimed]);
+
+  // Allow keyboard stepping in untimed mode
+  useEffect(() => {
+    if (!untimed || submitted) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.key === ' ' || e.key === 'ArrowRight') {
+        if (phase === 'inspect') {
+          e.preventDefault();
+          setPhase('stepping');
+          setActiveStepIdx(0);
+        } else if (phase === 'stepping') {
+          e.preventDefault();
+          if (activeStepIdx + 1 < problem.steps.length) {
+            setActiveStepIdx((i) => i + 1);
+          } else {
+            setPhase('respond');
+            setActiveStepIdx(problem.steps.length);
+            onReadyForResponse();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [untimed, submitted, phase, activeStepIdx, problem.steps.length, onReadyForResponse]);
 
   useEffect(() => {
     if (forceSubmitSignal > 0 && !submitted) {
@@ -390,26 +446,46 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
     }
   }, [forceSubmitSignal]);
 
+  const handleUntimedAdvance = () => {
+    if (phase === 'inspect') {
+      setPhase('stepping');
+      setActiveStepIdx(0);
+    } else if (phase === 'stepping') {
+      if (activeStepIdx + 1 < problem.steps.length) {
+        setActiveStepIdx((i) => i + 1);
+      } else {
+        setPhase('respond');
+        setActiveStepIdx(problem.steps.length);
+        onReadyForResponse();
+      }
+    }
+  };
+
+  const n = problem.gridSize;
+  const colLetters = 'ABCDEFGH'.slice(0, n).split('');
+
   const finalizePick = (cell: [number, number] | null) => {
     if (submitted) return;
+    const targetLabel = `${colLetters[problem.targetPos[1]]}${problem.targetPos[0] + 1}`;
     if (!cell) {
       onSubmit({
         correct: false,
         partialScore: 0,
-        summaryText: `No coordinate plotted. Target was (${problem.targetPos[0] + 1}, ${problem.targetPos[1] + 1}).`,
+        summaryText: `No square selected. The ending square was ${targetLabel}.`,
       });
       return;
     }
     const dist =
       Math.abs(cell[0] - problem.targetPos[0]) +
       Math.abs(cell[1] - problem.targetPos[1]);
+    const pickedLabel = `${colLetters[cell[1]]}${cell[0] + 1}`;
     const correct = dist === 0;
     onSubmit({
       correct,
       partialScore: correct ? 1 : 0,
       summaryText: correct
-        ? `Exact coordinate located at Row ${cell[0] + 1}, Col ${cell[1] + 1}.`
-        : `Plotted (${cell[0] + 1}, ${cell[1] + 1}) — Manhattan error: ${dist} ${dist === 1 ? 'cell' : 'cells'} from target (${problem.targetPos[0] + 1}, ${problem.targetPos[1] + 1}).`,
+        ? `Landed on the right square (${pickedLabel}).`
+        : `Clicked ${pickedLabel}, which is ${dist} ${dist === 1 ? 'square' : 'squares'} away from ${targetLabel}.`,
     });
   };
 
@@ -420,10 +496,6 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
     finalizePick(coord);
   };
 
-  const n = problem.gridSize;
-  const colLetters = 'ABCDEFG'.slice(0, n).split('');
-
-  // Path coordinates for post-trial vector proof overlay (in SVG percentage 0..100 coordinates)
   const cellCenterPct = (pos: [number, number]) => ({
     x: ((pos[1] + 0.5) / n) * 100,
     y: ((pos[0] + 0.5) / n) * 100,
@@ -431,40 +503,55 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Main Coordinate Grid Stage */}
       <div className="lg:col-span-7 border border-rule bg-white p-5">
         <div className="flex items-center justify-between gap-4 pb-3 mb-4 border-b border-rule">
-          <div className="text-xs font-mono text-ink-muted">
-            {phase === 'inspect' && 'Phase 1 of 3 · Memorize Start & Heading'}
+          <div className="text-xs text-ink-muted">
+            {phase === 'inspect' && 'Step 1 of 3 · Note the starting square'}
             {phase === 'stepping' &&
-              `Phase 2 of 3 · Blind Mental Updating (${activeStepIdx + 1}/${problem.steps.length})`}
+              `Step 2 of 3 · Follow the moves (${activeStepIdx + 1} of ${problem.steps.length})`}
             {phase === 'respond' &&
               (submitted
-                ? 'Verification · Full Trajectory Proof'
-                : 'Phase 3 of 3 · Click Final Coordinate')}
+                ? 'Full path'
+                : 'Step 3 of 3 · Click the ending square')}
           </div>
-          <div className="text-xs font-mono text-ink">
-            {problem.egocentric ? 'Egocentric Turns' : 'Cardinal Compass'}
+          <div className="text-xs text-ink">
+            {problem.egocentric ? 'Left & right turns' : 'Compass directions'}
           </div>
         </div>
 
         <div className="w-full min-h-[310px] sm:min-h-[350px] flex items-center justify-center drafting-grid border border-rule p-4">
           {phase === 'stepping' ? (
-            <div className="w-full max-w-md text-center py-10 px-6 border border-rule bg-white">
-              <div className="text-xs font-mono text-ink-muted mb-2">
-                Command {String(activeStepIdx + 1).padStart(2, '0')} of{' '}
-                {String(problem.steps.length).padStart(2, '0')}
+            <div className="w-full max-w-md text-center py-10 px-6 border border-rule bg-white space-y-4">
+              <div className="text-xs text-ink-muted tabular-nums">
+                Move {activeStepIdx + 1} of {problem.steps.length}
               </div>
-              <div className="text-2xl font-semibold text-ink tracking-tight mb-3">
+              <div className="text-2xl font-semibold text-ink tracking-tight">
                 {problem.steps[activeStepIdx]?.instruction}
               </div>
-              <div className="text-xs text-ink-muted">
-                Update the marker position mentally on the {n}×{n} coordinate plane.
-              </div>
+              {untimed ? (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleUntimedAdvance}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors"
+                  >
+                    {activeStepIdx + 1 < problem.steps.length
+                      ? 'Next move'
+                      : 'Show grid to answer'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <p className="text-xs text-ink-muted mt-2">
+                    Or press Space / Right arrow
+                  </p>
+                </div>
+              ) : (
+                <div className="text-xs text-ink-muted">
+                  Picture the new position on the {n}×{n} grid.
+                </div>
+              )}
             </div>
           ) : (
             <div className="w-full max-w-[330px]">
-              {/* Column axis headers */}
               <div
                 className="grid mb-1 pl-6"
                 style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}
@@ -472,7 +559,7 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                 {colLetters.map((ch) => (
                   <div
                     key={ch}
-                    className="text-center text-[11px] font-mono text-ink-muted"
+                    className="text-center text-xs text-ink-muted"
                   >
                     {ch}
                   </div>
@@ -480,7 +567,6 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
               </div>
 
               <div className="flex items-stretch">
-                {/* Row axis headers */}
                 <div
                   className="grid pr-2 w-6 shrink-0"
                   style={{ gridTemplateRows: `repeat(${n}, minmax(0, 1fr))` }}
@@ -488,14 +574,13 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                   {Array.from({ length: n }).map((_, r) => (
                     <div
                       key={r}
-                      className="flex items-center justify-end text-[11px] font-mono text-ink-muted"
+                      className="flex items-center justify-end text-xs text-ink-muted tabular-nums"
                     >
                       {r + 1}
                     </div>
                   ))}
                 </div>
 
-                {/* Coordinate grid + optional vector proof SVG */}
                 <div className="relative flex-1">
                   <div
                     className="grid gap-1 bg-rule p-1"
@@ -540,7 +625,7 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                             {isLandmark && (
                               <span
                                 className="w-2.5 h-2.5 rotate-45 bg-rule-strong block"
-                                title="Spatial landmark"
+                                title="Reference marker"
                               />
                             )}
                             {isStart && (phase === 'inspect' || submitted) && (
@@ -560,12 +645,12 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                               </span>
                             )}
                             {submitted && isTarget && !isStart && (
-                              <span className="text-[10px] font-mono font-bold">
-                                END
+                              <span className="text-[11px] font-medium">
+                                End
                               </span>
                             )}
                             {submitted && isPicked && !isTarget && (
-                              <span className="text-xs font-mono font-bold">✕</span>
+                              <span className="text-xs font-medium">×</span>
                             )}
                           </button>
                         );
@@ -573,7 +658,6 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                     )}
                   </div>
 
-                  {/* Step-by-step vector path overlay during verification */}
                   {submitted && mode === 'practice' && (
                     <svg
                       viewBox="0 0 100 100"
@@ -606,33 +690,43 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
         </div>
       </div>
 
-      {/* Right Directive & Sequence Transcript */}
       <div className="lg:col-span-5 space-y-4">
         <div className="border border-rule bg-white p-5">
-          <p className="text-xs font-mono text-ink-muted mb-1">
-            Spatial Updating Protocol
-          </p>
+          <p className="text-xs text-ink-muted mb-1">Instructions</p>
           <p className="text-sm text-ink leading-relaxed mb-3">
             {problem.prompt}
           </p>
-          <div className="text-xs font-mono text-ink-muted flex flex-wrap gap-x-4 gap-y-1">
-            <span>Grid: {n}×{n}</span>
+          <div className="text-xs text-ink-muted flex flex-wrap gap-x-3 gap-y-1">
+            <span>{n}×{n} grid</span>
             <span>·</span>
-            <span>Steps: {problem.steps.length}</span>
+            <span>{problem.steps.length} moves</span>
             <span>·</span>
-            <span>Diamonds mark fixed landmarks</span>
+            <span>Gray diamonds stay fixed</span>
           </div>
         </div>
 
-        {/* Show step transcript ONLY during verification in practice mode */}
+        {untimed && phase === 'inspect' && !submitted && (
+          <div className="border border-rule bg-white p-5 space-y-3">
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Check the blue starting arrow and gray markers. Click below when you are ready to step through the moves one at a time.
+            </p>
+            <button
+              type="button"
+              onClick={handleUntimedAdvance}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap"
+            >
+              Start moves
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {submitted && mode === 'practice' && (
           <div className="border border-rule bg-white p-5">
-            <p className="text-xs font-mono text-ink-muted mb-2.5">
-              Trajectory Proof Log
-            </p>
-            <ol className="space-y-1.5 text-xs font-mono text-ink">
+            <p className="text-xs text-ink-muted mb-2.5">Move list</p>
+            <ol className="space-y-1.5 text-xs text-ink tabular-nums">
               <li className="flex justify-between text-ink-muted">
-                <span>00. Start Position</span>
+                <span>Start</span>
                 <span>
                   {colLetters[problem.startPos[1]]}
                   {problem.startPos[0] + 1}
@@ -644,9 +738,9 @@ export const BlindGridStage: React.FC<BlindGridStageProps> = ({
                   className="flex justify-between border-t border-rule/60 pt-1.5"
                 >
                   <span>
-                    {String(idx + 1).padStart(2, '0')}. {s.instruction}
+                    {idx + 1}. {s.instruction}
                   </span>
-                  <span className="text-blueprint font-medium">
+                  <span className="text-blueprint">
                     → {colLetters[s.to[1]]}
                     {s.to[0] + 1}
                   </span>

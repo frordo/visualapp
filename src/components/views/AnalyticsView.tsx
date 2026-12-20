@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { DOMAINS, DOMAIN_ORDER } from '../../data/domains';
 import {
-  computeCalibration,
   computeRotationRegression,
   formatDuration,
   formatMs,
@@ -17,7 +16,6 @@ import {
 import { exportStoreJson, validateImportedStore } from '../../engine/storage';
 import { DomainId, OrthogonStore, TrialRecord } from '../../types/spatial';
 import {
-  CalibrationCurveChart,
   LongitudinalTrendChart,
   RotationRegressionChart,
   SpatialRadarChart,
@@ -59,7 +57,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return store.benchmarks[store.benchmarks.length - 1];
   }, [store.benchmarks, selectedBenchmarkId]);
 
-  const baselineBenchmark =
+  const firstBenchmark =
     store.benchmarks.length > 1 ? store.benchmarks[0] : null;
 
   const allTrials: TrialRecord[] = useMemo(() => {
@@ -72,14 +70,26 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       ? activeBenchmark.trials
       : allTrials;
 
-  const rotationRegression = useMemo(
+  const rotationData = useMemo(
     () => computeRotationRegression(scopedTrials),
     [scopedTrials],
   );
-  const calibration = useMemo(
-    () => computeCalibration(scopedTrials),
-    [scopedTrials],
-  );
+
+  const domainBreakdown = useMemo(() => {
+    return DOMAIN_ORDER.map((id) => {
+      const list = scopedTrials.filter((t) => t.domain === id);
+      const count = list.length;
+      const accuracy =
+        count > 0
+          ? list.reduce((acc, t) => acc + t.partialScore, 0) / count
+          : null;
+      const avgMs =
+        count > 0
+          ? list.reduce((acc, t) => acc + t.reactionTimeMs, 0) / count
+          : null;
+      return { id, count, accuracy, avgMs };
+    });
+  }, [scopedTrials]);
 
   const radarScores = useMemo(() => {
     const out = {} as Record<DomainId, number>;
@@ -89,18 +99,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return out;
   }, [activeBenchmark]);
 
-  const baselineRadar = useMemo(() => {
-    if (!baselineBenchmark || baselineBenchmark.id === activeBenchmark?.id) {
+  const firstRunRadar = useMemo(() => {
+    if (!firstBenchmark || firstBenchmark.id === activeBenchmark?.id) {
       return null;
     }
     const out = {} as Record<DomainId, number>;
     for (const id of DOMAIN_ORDER) {
-      out[id] = baselineBenchmark.domainSummaries[id]?.subScore ?? 0;
+      out[id] = firstBenchmark.domainSummaries[id]?.subScore ?? 0;
     }
     return out;
-  }, [baselineBenchmark, activeBenchmark]);
+  }, [firstBenchmark, activeBenchmark]);
 
-  const weakestDomain: DomainId | null = useMemo(() => {
+  const lowestDomain: DomainId | null = useMemo(() => {
     if (!activeBenchmark) return null;
     return [...DOMAIN_ORDER].sort(
       (a, b) =>
@@ -120,12 +130,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         onImportStore(result.store);
         setImportNotice({
           type: 'ok',
-          msg: `Imported ${result.store.benchmarks.length} benchmarks and ${result.store.practiceTrials.length} drill trials.`,
+          msg: `Imported ${result.store.benchmarks.length} mixed sets and ${result.store.practiceTrials.length} practice puzzles.`,
         });
       } else {
         setImportNotice({
           type: 'err',
-          msg: result.error ?? 'Failed to import JSON backup.',
+          msg: result.error ?? 'Could not read backup file.',
         });
       }
     };
@@ -135,14 +145,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto py-8 px-4 sm:px-6 space-y-8">
-      {/* Header & Scope Controls */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
         <div>
-          <p className="text-xs font-mono text-ink-muted mb-1">
-            Psychometric Debrief &amp; Longitudinal Analytics
+          <p className="text-xs text-ink-muted mb-1">
+            Personal log saved in your browser
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Spatial Performance Telemetry
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
+            History &amp; Stats
           </h1>
         </div>
 
@@ -151,45 +160,47 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <button
               type="button"
               onClick={() => setScope('selected_run')}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
                 scope === 'selected_run'
-                  ? 'bg-blueprint text-white'
+                  ? 'bg-blueprint text-white font-medium'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              Selected Benchmark
+              Selected set
             </button>
             <button
               type="button"
               onClick={() => setScope('all_trials')}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
                 scope === 'all_trials'
-                  ? 'bg-blueprint text-white'
+                  ? 'bg-blueprint text-white font-medium'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
-              All Recorded Trials ({allTrials.length})
+              All puzzles ({allTrials.length})
             </button>
           </div>
         </div>
       </div>
 
-      {/* Diagnostic Banner when a Benchmark exists */}
-      {activeBenchmark && weakestDomain ? (
+      {activeBenchmark && lowestDomain ? (
         <div className="border border-rule bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-xs font-mono text-ink-muted">
-              Inspecting Run from {new Date(activeBenchmark.completedAt).toLocaleString()} · Duration {formatDuration(activeBenchmark.durationSec)}
+            <div className="text-xs text-ink-muted tabular-nums">
+              Mixed set from {new Date(activeBenchmark.completedAt).toLocaleString()} · Total time {formatDuration(activeBenchmark.durationSec)}
             </div>
-            <div className="text-base font-semibold text-ink">
-              Composite Spatial Index:{' '}
-              <span className="font-mono text-blueprint tabular-nums">
+            <div className="text-base text-ink">
+              Score:{' '}
+              <span className="font-semibold text-blueprint tabular-nums">
                 {activeBenchmark.compositeScore}/100
               </span>{' '}
-              · Primary training opportunity:{' '}
-              <span>{DOMAINS[weakestDomain].title}</span> (
-              <span className="font-mono tabular-nums">
-                {activeBenchmark.domainSummaries[weakestDomain].subScore}/100
+              · Accuracy:{' '}
+              <span className="tabular-nums">
+                {Math.round(activeBenchmark.overallAccuracy * 100)}%
+              </span>{' '}
+              · Lowest category: {DOMAINS[lowestDomain].title} (
+              <span className="tabular-nums">
+                {activeBenchmark.domainSummaries[lowestDomain].subScore}/100
               </span>
               )
             </div>
@@ -197,80 +208,75 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onStartDrill(weakestDomain)}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold bg-blueprint text-white hover:bg-blueprint-dark transition-colors shrink-0 whitespace-nowrap"
+            onClick={() => onStartDrill(lowestDomain)}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors shrink-0 whitespace-nowrap"
           >
-            Drill {DOMAINS[weakestDomain].shortTitle}
+            Practice {DOMAINS[lowestDomain].shortTitle.toLowerCase()}
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       ) : (
         <div className="border border-rule bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-ink">
-              No Formal Benchmark Completed Yet
+            <h2 className="text-base font-semibold text-ink">
+              No mixed set finished yet
             </h2>
             <p className="text-sm text-ink-muted mt-1">
-              Run your first 18-item timed benchmark to generate your 6-axis radar profile, mental rotation velocity slope, and metacognitive calibration curve.
+              Complete a 22-puzzle mixed set (untimed or timed) to see your category chart and compare runs over time.
             </p>
           </div>
           <button
             type="button"
             onClick={onStartBenchmark}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-blueprint text-white hover:bg-blueprint-dark transition-colors shrink-0 whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors shrink-0 whitespace-nowrap"
           >
-            Start Baseline Benchmark
+            Start mixed set
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Primary Charts Grid: Radar + Longitudinal Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 border border-rule bg-white p-5 space-y-3">
           <div className="flex items-baseline justify-between border-b border-rule pb-2.5">
-            <h2 className="text-sm font-bold text-ink">
-              6-Axis Domain Profile
+            <h2 className="text-sm font-semibold text-ink">
+              Scores by puzzle type
             </h2>
-            <span className="text-xs font-mono text-ink-muted">
-              Scale 0–100
-            </span>
+            <span className="text-xs text-ink-muted">0 to 100</span>
           </div>
           {activeBenchmark ? (
             <SpatialRadarChart
               scores={radarScores}
-              baselineScores={baselineRadar}
+              baselineScores={firstRunRadar}
             />
           ) : (
-            <div className="h-[270px] flex items-center justify-center bg-paper border border-rule text-xs font-mono text-ink-muted">
-              Awaiting baseline benchmark
+            <div className="h-[270px] flex items-center justify-center bg-paper border border-rule text-xs text-ink-muted">
+              Finish a mixed set to populate this chart
             </div>
           )}
         </div>
 
         <div className="lg:col-span-7 border border-rule bg-white p-5 space-y-3">
           <div className="flex items-baseline justify-between border-b border-rule pb-2.5">
-            <h2 className="text-sm font-bold text-ink">
-              Longitudinal Benchmark Trajectory
-            </h2>
-            <span className="text-xs font-mono text-ink-muted">
-              Solid: Composite · Dashed: Raw Accuracy %
+            <h2 className="text-sm font-semibold text-ink">Score over runs</h2>
+            <span className="text-xs text-ink-muted">
+              Solid: score · Dashed: accuracy %
             </span>
           </div>
           <LongitudinalTrendChart benchmarks={store.benchmarks} />
           {activeBenchmark && (
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-3 border-t border-rule">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 pt-3 border-t border-rule">
               {DOMAIN_ORDER.map((id) => {
                 const s = activeBenchmark.domainSummaries[id];
                 return (
                   <div key={id} className="bg-paper border border-rule p-2.5">
-                    <div className="text-[11px] font-medium text-ink-muted truncate">
+                    <div className="text-xs text-ink-muted truncate">
                       {DOMAINS[id].shortTitle}
                     </div>
-                    <div className="text-base font-mono font-semibold text-ink tabular-nums mt-0.5">
+                    <div className="text-base font-semibold text-ink tabular-nums mt-0.5">
                       {s.subScore}
                     </div>
-                    <div className="text-[10px] font-mono text-ink-muted tabular-nums">
+                    <div className="text-[11px] text-ink-muted tabular-nums">
                       {Math.round(s.accuracy * 100)}% · {formatMs(s.avgReactionMs)}
                     </div>
                   </div>
@@ -281,71 +287,91 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       </div>
 
-      {/* Deep Psychometrics Grid: Shepard-Metzler Regression + Vividness Calibration */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="border border-rule bg-white p-5 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-2.5">
-            <h2 className="text-sm font-bold text-ink">
-              Shepard&ndash;Metzler Mental Rotation Slope
+            <h2 className="text-sm font-semibold text-ink">
+              3D block rotation: time vs turn angle
             </h2>
-            <span className="text-xs font-mono text-ink-muted tabular-nums">
-              {rotationRegression.velocityDegPerSec
-                ? `Velocity: ${rotationRegression.velocityDegPerSec}°/s · R² = ${rotationRegression.rSquared?.toFixed(2)}`
-                : 'RT (s) vs Angular Disparity (°)'}
+            <span className="text-xs text-ink-muted tabular-nums">
+              {rotationData.points.length > 0
+                ? `${rotationData.points.length} puzzles plotted`
+                : 'Time (s) vs angle (°)'}
             </span>
           </div>
-          <RotationRegressionChart data={rotationRegression} />
+          <RotationRegressionChart data={rotationData} />
           <p className="text-xs text-ink-muted leading-relaxed">
-            In Shepard &amp; Metzler&rsquo;s (1971) paradigm, response time rises linearly with angular disparity because the mind rotates solids continuously through intermediate orientations. Training lowers the slope (higher °/sec velocity).
+            Plots how long each 3D block rotation puzzle took against how far the shape was turned. Blue dots are correct answers and red dots are misses.
           </p>
         </div>
 
         <div className="border border-rule bg-white p-5 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-2.5">
-            <h2 className="text-sm font-bold text-ink">
-              Metacognitive Vividness Calibration
+            <h2 className="text-sm font-semibold text-ink">
+              Breakdown by puzzle type
             </h2>
-            <span className="text-xs font-mono text-ink-muted tabular-nums">
-              {calibration.calibrationError !== null
-                ? `Calibration MAE: ${(calibration.calibrationError * 100).toFixed(1)}% (n=${calibration.totalRated})`
-                : 'Vividness (V1–V5) vs Accuracy %'}
+            <span className="text-xs text-ink-muted">
+              {scope === 'selected_run' && activeBenchmark
+                ? 'Selected set'
+                : 'All saved puzzles'}
             </span>
           </div>
-          <CalibrationCurveChart
-            bins={calibration.bins}
-            totalRated={calibration.totalRated}
-          />
-          <p className="text-xs text-ink-muted leading-relaxed">
-            Compares your subjective mental clarity rating (1–5) against actual accuracy. Points tracking the dashed diagonal indicate well-calibrated spatial metacognition; points below signal overconfident imagery.
-          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-rule text-ink-muted">
+                  <th className="py-2 pr-3 font-medium">Puzzle</th>
+                  <th className="py-2 px-2 font-medium text-right">Count</th>
+                  <th className="py-2 px-2 font-medium text-right">Accuracy</th>
+                  <th className="py-2 pl-2 font-medium text-right">Avg time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-rule/70 tabular-nums">
+                {domainBreakdown.map((row) => (
+                  <tr key={row.id}>
+                    <td className="py-2 pr-3 text-ink">
+                      {DOMAINS[row.id].shortTitle}
+                    </td>
+                    <td className="py-2 px-2 text-right text-ink-muted">
+                      {row.count}
+                    </td>
+                    <td className="py-2 px-2 text-right text-ink">
+                      {row.accuracy !== null
+                        ? `${Math.round(row.accuracy * 100)}%`
+                        : '—'}
+                    </td>
+                    <td className="py-2 pl-2 text-right text-ink-muted">
+                      {row.avgMs !== null ? formatMs(row.avgMs) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      {/* Benchmark History Table */}
       {store.benchmarks.length > 0 && (
         <section className="border border-rule bg-white">
           <div className="px-5 py-3.5 border-b border-rule flex items-center justify-between">
-            <h2 className="text-sm font-bold text-ink">
-              Recorded Benchmark Assessments
-            </h2>
-            <span className="text-xs font-mono text-ink-muted">
-              Click any run to inspect
+            <h2 className="text-sm font-semibold text-ink">Past mixed sets</h2>
+            <span className="text-xs text-ink-muted">
+              Click any row to view its breakdown
             </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-rule bg-paper text-[11px] font-mono text-ink-muted">
-                  <th className="py-2.5 px-4 font-medium">Run</th>
-                  <th className="py-2.5 px-4 font-medium">Completed</th>
-                  <th className="py-2.5 px-4 font-medium">Composite</th>
+                <tr className="border-b border-rule bg-paper text-xs text-ink-muted">
+                  <th className="py-2.5 px-4 font-medium">Set</th>
+                  <th className="py-2.5 px-4 font-medium">Date</th>
+                  <th className="py-2.5 px-4 font-medium">Score</th>
                   <th className="py-2.5 px-4 font-medium">Accuracy</th>
-                  <th className="py-2.5 px-4 font-medium">Mean RT</th>
-                  <th className="py-2.5 px-4 font-medium">Rot. Speed</th>
-                  <th className="py-2.5 px-4 font-medium">Duration</th>
+                  <th className="py-2.5 px-4 font-medium">Avg time</th>
+                  <th className="py-2.5 px-4 font-medium">Total time</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-rule text-xs font-mono tabular-nums">
+              <tbody className="divide-y divide-rule text-xs tabular-nums">
                 {[...store.benchmarks].reverse().map((b, revIdx) => {
                   const runNum = store.benchmarks.length - revIdx;
                   const isSelected = activeBenchmark?.id === b.id;
@@ -362,9 +388,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           : 'hover:bg-paper text-ink'
                       }`}
                     >
-                      <td className="py-3 px-4 font-semibold">
-                        #{String(runNum).padStart(2, '0')}
-                      </td>
+                      <td className="py-3 px-4 font-medium">#{runNum}</td>
                       <td className="py-3 px-4 text-ink-muted">
                         {new Date(b.completedAt).toLocaleDateString()} ·{' '}
                         {new Date(b.completedAt).toLocaleTimeString([], {
@@ -372,18 +396,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           minute: '2-digit',
                         })}
                       </td>
-                      <td className="py-3 px-4 font-semibold text-blueprint">
+                      <td className="py-3 px-4 font-medium text-blueprint">
                         {b.compositeScore}/100
                       </td>
                       <td className="py-3 px-4">
                         {Math.round(b.overallAccuracy * 100)}%
                       </td>
                       <td className="py-3 px-4">{formatMs(b.avgReactionMs)}</td>
-                      <td className="py-3 px-4">
-                        {b.rotationVelocityDegPerSec
-                          ? `${b.rotationVelocityDegPerSec}°/s`
-                          : '—'}
-                      </td>
                       <td className="py-3 px-4 text-ink-muted">
                         {formatDuration(b.durationSec)}
                       </td>
@@ -396,15 +415,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </section>
       )}
 
-      {/* Local Data Portability (GitHub Pages Static Persistence) */}
       <section className="border border-rule bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-sm font-bold text-ink">
-              Local Storage Backup &amp; Portability
+            <h2 className="text-sm font-semibold text-ink">
+              Backup &amp; local data
             </h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              Because Orthogon runs 100% client-side on GitHub Pages with zero tracking servers, export a JSON backup anytime to transfer your longitudinal records between browsers or devices.
+              Your history stays in this browser. Export a JSON file to back it up or move it to another device.
             </p>
           </div>
 
@@ -441,11 +459,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-rule bg-white text-crimson hover:bg-crimson-soft transition-colors whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Reset Data
+                Reset data
               </button>
             ) : (
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-crimson font-medium">Clear all runs?</span>
+                <span className="text-crimson">Clear all history?</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -454,7 +472,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   }}
                   className="px-2.5 py-1.5 bg-crimson text-white font-medium"
                 >
-                  Confirm Clear
+                  Clear
                 </button>
                 <button
                   type="button"
@@ -470,7 +488,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
         {importNotice && (
           <div
-            className={`flex items-center gap-2 text-xs font-mono px-3 py-2 border ${
+            className={`flex items-center gap-2 text-xs px-3 py-2 border ${
               importNotice.type === 'ok'
                 ? 'border-verified bg-verified-soft text-verified'
                 : 'border-crimson bg-crimson-soft text-crimson'

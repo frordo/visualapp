@@ -1,20 +1,17 @@
 import React, { useState } from 'react';
 import { DOMAINS, DOMAIN_ORDER } from '../../data/domains';
-import {
-  CalibrationBin,
-  RotationRegressionResult,
-} from '../../engine/psychometrics';
+import { RotationRegressionResult } from '../../engine/psychometrics';
 import { BenchmarkSession, DomainId } from '../../types/spatial';
 
 // =========================================================================
-// 1. 6-Axis Spatial Profile Radar Chart
+// 1. Category Radar Chart
 // =========================================================================
 export const SpatialRadarChart: React.FC<{
   scores: Record<DomainId, number>;
   baselineScores?: Record<DomainId, number> | null;
 }> = ({ scores, baselineScores }) => {
-  const cx = 180;
-  const cy = 152;
+  const cx = 215;
+  const cy = 166;
   const maxR = 104;
   const count = DOMAIN_ORDER.length;
 
@@ -34,12 +31,11 @@ export const SpatialRadarChart: React.FC<{
 
   return (
     <svg
-      viewBox="0 0 360 304"
-      className="w-full h-[270px]"
+      viewBox="0 0 430 332"
+      className="w-full h-[278px]"
       role="img"
-      aria-label="Six-axis spatial profile radar chart"
+      aria-label="Scores by puzzle category radar chart"
     >
-      {/* Concentric polygonal reference rings (25, 50, 75, 100) */}
       {[0.25, 0.5, 0.75, 1].map((ring) => {
         const pts = DOMAIN_ORDER.map((_, idx) => {
           const p = vertexAt(idx, ring);
@@ -56,10 +52,9 @@ export const SpatialRadarChart: React.FC<{
         );
       })}
 
-      {/* Radial axes + vertex labels */}
       {DOMAIN_ORDER.map((id, idx) => {
         const end = vertexAt(idx, 1);
-        const labelPt = vertexAt(idx, 1.24);
+        const labelPt = vertexAt(idx, 1.32);
         const val = Math.round(scores[id] ?? 0);
         return (
           <g key={id}>
@@ -73,9 +68,9 @@ export const SpatialRadarChart: React.FC<{
             />
             <text
               x={labelPt.x}
-              y={labelPt.y - 4}
+              y={labelPt.y - 3}
               textAnchor="middle"
-              className="fill-ink text-[10px] font-sans font-semibold"
+              className="fill-ink text-[9.5px] font-sans font-medium"
             >
               {DOMAINS[id].shortTitle}
             </text>
@@ -83,7 +78,7 @@ export const SpatialRadarChart: React.FC<{
               x={labelPt.x}
               y={labelPt.y + 9}
               textAnchor="middle"
-              className="fill-ink-muted text-[10px] font-mono tabular-nums"
+              className="fill-ink-muted text-[9.5px] font-sans tabular-nums"
             >
               {val}
             </text>
@@ -91,7 +86,6 @@ export const SpatialRadarChart: React.FC<{
         );
       })}
 
-      {/* Optional Baseline comparison polygon */}
       {baselineScores && (
         <polygon
           points={toPolygon(baselineScores)}
@@ -102,7 +96,6 @@ export const SpatialRadarChart: React.FC<{
         />
       )}
 
-      {/* Active Spatial Profile Polygon */}
       <polygon
         points={toPolygon(scores)}
         fill="#1D4ED8"
@@ -131,7 +124,7 @@ export const SpatialRadarChart: React.FC<{
 };
 
 // =========================================================================
-// 2. Shepard-Metzler RT vs Angular Disparity Scatter & Regression
+// 2. Block Rotation Time vs Turn Angle Scatter
 // =========================================================================
 export const RotationRegressionChart: React.FC<{
   data: RotationRegressionResult;
@@ -155,8 +148,8 @@ export const RotationRegressionChart: React.FC<{
 
   if (data.points.length === 0) {
     return (
-      <div className="h-[225px] flex items-center justify-center border border-rule bg-paper text-xs font-mono text-ink-muted px-4 text-center">
-        Complete 3D Mental Rotation trials to plot response latency against angular disparity.
+      <div className="h-[225px] flex items-center justify-center border border-rule bg-paper text-xs text-ink-muted px-4 text-center">
+        Solve a few 3D block rotation puzzles to plot solve time against turn angle.
       </div>
     );
   }
@@ -167,9 +160,8 @@ export const RotationRegressionChart: React.FC<{
         viewBox={`0 0 ${W} ${H}`}
         className="w-full h-[225px]"
         role="img"
-        aria-label="Mental rotation latency versus angular disparity scatter plot"
+        aria-label="3D block rotation solve time versus turn angle chart"
       >
-        {/* Horizontal gridlines */}
         {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
           const val = Math.round(maxRt * frac);
           const y = mapY(val);
@@ -187,7 +179,7 @@ export const RotationRegressionChart: React.FC<{
                 x={padL - 8}
                 y={y + 3}
                 textAnchor="end"
-                className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
+                className="fill-ink-muted text-[9.5px] font-sans tabular-nums"
               >
                 {val}s
               </text>
@@ -195,7 +187,6 @@ export const RotationRegressionChart: React.FC<{
           );
         })}
 
-        {/* Vertical angle ticks */}
         {[0, 45, 90, 135, 180].map((deg) => {
           const x = mapX(deg);
           return (
@@ -212,7 +203,7 @@ export const RotationRegressionChart: React.FC<{
                 x={x}
                 y={H - 12}
                 textAnchor="middle"
-                className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
+                className="fill-ink-muted text-[9.5px] font-sans tabular-nums"
               >
                 {deg}°
               </text>
@@ -220,7 +211,6 @@ export const RotationRegressionChart: React.FC<{
           );
         })}
 
-        {/* Axes */}
         <line
           x1={padL}
           y1={padT + plotH}
@@ -238,7 +228,6 @@ export const RotationRegressionChart: React.FC<{
           strokeWidth="1.2"
         />
 
-        {/* Fitted linear regression line */}
         {data.slopeSecPerDeg !== null && data.interceptSec !== null && (
           <line
             x1={mapX(30)}
@@ -251,7 +240,6 @@ export const RotationRegressionChart: React.FC<{
           />
         )}
 
-        {/* Trial scatter points */}
         {data.points.map((pt, idx) => (
           <circle
             key={idx}
@@ -270,9 +258,9 @@ export const RotationRegressionChart: React.FC<{
       </svg>
 
       {hoverIdx !== null && data.points[hoverIdx] && (
-        <div className="absolute top-2 right-3 bg-white border border-rule px-2.5 py-1 text-[11px] font-mono text-ink tabular-nums">
+        <div className="absolute top-2 right-3 bg-white border border-rule px-2.5 py-1 text-xs text-ink tabular-nums">
           {data.points[hoverIdx].angleDeg}° · {data.points[hoverIdx].rtSec}s ·{' '}
-          {data.points[hoverIdx].correct ? 'Correct' : 'Miss'}
+          {data.points[hoverIdx].correct ? 'Right' : 'Miss'}
         </div>
       )}
     </div>
@@ -280,130 +268,7 @@ export const RotationRegressionChart: React.FC<{
 };
 
 // =========================================================================
-// 3. Metacognitive Calibration Curve (Vividness Rating vs Objective Accuracy)
-// =========================================================================
-export const CalibrationCurveChart: React.FC<{
-  bins: CalibrationBin[];
-  totalRated: number;
-}> = ({ bins, totalRated }) => {
-  const padL = 42;
-  const padR = 20;
-  const padT = 18;
-  const padB = 34;
-  const W = 380;
-  const H = 225;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-
-  const mapX = (rating: number) => padL + ((rating - 1) / 4) * plotW;
-  const mapY = (acc: number) => padT + plotH - acc * plotH;
-
-  if (totalRated === 0) {
-    return (
-      <div className="h-[225px] flex items-center justify-center border border-rule bg-paper text-xs font-mono text-ink-muted px-4 text-center">
-        Enable the optional 1–5 Vividness Rating during benchmarks or drills to calibrate subjective clarity against accuracy.
-      </div>
-    );
-  }
-
-  const activeBins = bins.filter((b) => b.actualAccuracy !== null);
-  const polyLine = activeBins
-    .map((b) => `${mapX(b.rating).toFixed(1)},${mapY(b.actualAccuracy!).toFixed(1)}`)
-    .join(' ');
-
-  return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      className="w-full h-[225px]"
-      role="img"
-      aria-label="Metacognitive calibration curve comparing subjective vividness to accuracy"
-    >
-      {/* Grid */}
-      {[0, 0.25, 0.5, 0.75, 1].map((acc) => {
-        const y = mapY(acc);
-        return (
-          <g key={acc}>
-            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#E5E2D9" strokeWidth="0.9" />
-            <text
-              x={padL - 8}
-              y={y + 3}
-              textAnchor="end"
-              className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
-            >
-              {Math.round(acc * 100)}%
-            </text>
-          </g>
-        );
-      })}
-
-      {[1, 2, 3, 4, 5].map((r) => {
-        const x = mapX(r);
-        return (
-          <g key={r}>
-            <line x1={x} y1={padT} x2={x} y2={padT + plotH} stroke="#E5E2D9" strokeWidth="0.9" />
-            <text
-              x={x}
-              y={H - 12}
-              textAnchor="middle"
-              className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
-            >
-              V{r}
-            </text>
-          </g>
-        );
-      })}
-
-      {/* Ideal Perfect Calibration diagonal */}
-      <line
-        x1={mapX(1)}
-        y1={mapY(0)}
-        x2={mapX(5)}
-        y2={mapY(1)}
-        stroke="#9CA3AF"
-        strokeWidth="1.2"
-        strokeDasharray="4 3"
-      />
-
-      {/* Axes */}
-      <line x1={padL} y1={padT + plotH} x2={W - padR} y2={padT + plotH} stroke="#14171A" strokeWidth="1.2" />
-      <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#14171A" strokeWidth="1.2" />
-
-      {/* Empirical calibration polyline */}
-      {activeBins.length >= 2 && (
-        <polyline
-          points={polyLine}
-          fill="none"
-          stroke="#047857"
-          strokeWidth="2.2"
-        />
-      )}
-
-      {activeBins.map((b) => (
-        <g key={b.rating}>
-          <circle
-            cx={mapX(b.rating)}
-            cy={mapY(b.actualAccuracy!)}
-            r="4.5"
-            fill="#047857"
-            stroke="#FFFFFF"
-            strokeWidth="1.4"
-          />
-          <text
-            x={mapX(b.rating)}
-            y={mapY(b.actualAccuracy!) - 9}
-            textAnchor="middle"
-            className="fill-ink text-[9px] font-mono tabular-nums"
-          >
-            n={b.count}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-};
-
-// =========================================================================
-// 4. Longitudinal Benchmark Trend Chart
+// 3. Score History Across Mixed Sets
 // =========================================================================
 export const LongitudinalTrendChart: React.FC<{
   benchmarks: BenchmarkSession[];
@@ -419,8 +284,8 @@ export const LongitudinalTrendChart: React.FC<{
 
   if (benchmarks.length === 0) {
     return (
-      <div className="h-[210px] flex items-center justify-center border border-rule bg-paper text-xs font-mono text-ink-muted px-4 text-center">
-        Complete at least one Formal Timed Benchmark to establish your longitudinal trajectory.
+      <div className="h-[210px] flex items-center justify-center border border-rule bg-paper text-xs text-ink-muted px-4 text-center">
+        Finish at least one mixed set to track your scores over time.
       </div>
     );
   }
@@ -442,7 +307,7 @@ export const LongitudinalTrendChart: React.FC<{
       viewBox={`0 0 ${W} ${H}`}
       className="w-full h-[210px]"
       role="img"
-      aria-label="Longitudinal benchmark composite score trend chart"
+      aria-label="Mixed set score history chart"
     >
       {[0, 25, 50, 75, 100].map((v) => {
         const y = mapY(v);
@@ -453,7 +318,7 @@ export const LongitudinalTrendChart: React.FC<{
               x={padL - 8}
               y={y + 3}
               textAnchor="end"
-              className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
+              className="fill-ink-muted text-[9.5px] font-sans tabular-nums"
             >
               {v}
             </text>
@@ -496,15 +361,15 @@ export const LongitudinalTrendChart: React.FC<{
             x={mapX(i)}
             y={H - 12}
             textAnchor="middle"
-            className="fill-ink-muted text-[9.5px] font-mono tabular-nums"
+            className="fill-ink-muted text-[9.5px] font-sans tabular-nums"
           >
-            Run {i + 1}
+            Set {i + 1}
           </text>
           <text
             x={mapX(i)}
             y={mapY(b.compositeScore) - 9}
             textAnchor="middle"
-            className="fill-ink text-[9.5px] font-mono font-semibold tabular-nums"
+            className="fill-ink text-[9.5px] font-sans font-medium tabular-nums"
           >
             {b.compositeScore}
           </text>

@@ -15,7 +15,7 @@ export function createDefaultStore(): OrthogonStore {
   const adaptive = {} as Record<DomainId, AdaptiveDomainState>;
   for (const id of DOMAIN_ORDER) {
     adaptive[id] = {
-      currentTier: 1,
+      currentTier: 2,
       recentOutcomes: [],
       totalCompleted: 0,
     };
@@ -65,9 +65,12 @@ export function normalizeStore(parsed: Partial<OrthogonStore>): OrthogonStore {
       if (entry) {
         adaptive[id] = {
           currentTier:
-            entry.currentTier === 1 || entry.currentTier === 2 || entry.currentTier === 3
+            entry.currentTier === 1 ||
+            entry.currentTier === 2 ||
+            entry.currentTier === 3 ||
+            entry.currentTier === 4
               ? entry.currentTier
-              : 1,
+              : 2,
           recentOutcomes: Array.isArray(entry.recentOutcomes)
             ? entry.recentOutcomes.slice(-20)
             : [],

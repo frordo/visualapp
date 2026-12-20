@@ -2,21 +2,32 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  BlockAssemblyRig,
   buildAnimatedFoldingNetRig,
+  buildBlockAssemblyRig,
   buildCrossSectionRig,
+  buildCubeRollingRig,
+  buildOctagonFlipRig,
   buildOrthoVoxelGroup,
+  buildPerspectiveDioramaGroup,
   buildPolycubeGroup,
   createContactShadowPlane,
   createDraftingLights,
   createStudioEnvironment,
   CrossSectionRig,
+  CubeRollingRig,
   disposeObject3D,
   FoldingNetRig,
   isSoftwareWebGL,
+  OctagonFlipRig,
 } from '../../engine/threeStudio';
 import {
   NetFaceSpec,
+  OctagonMoveSpec,
   OrthoViewAxis,
+  PerspectiveLandmark,
+  RollDir,
+  RollingCubeFaceState,
   SolidKind,
   Vec3,
 } from '../../types/spatial';
@@ -26,17 +37,16 @@ export type Viewport3DConfig =
       mode: 'mental_rotation';
       voxels: Vec3[];
       baseEuler: Vec3;
+      showAnchorCube: boolean;
       targetQuaternion?: [number, number, number, number];
-      proofProgress?: number; // 0..1 quaternion SLERP from base -> target
+      proofProgress?: number;
     }
   | {
       mode: 'cross_sections';
       solidKind: SolidKind;
       planeNormal: Vec3;
       planeConstant: number;
-      planeVisualPos: Vec3;
-      planeVisualEuler: Vec3;
-      splitAmount?: number; // 0..1
+      splitAmount?: number;
       snapOrthoToSlice?: boolean;
     }
   | {
@@ -44,12 +54,44 @@ export type Viewport3DConfig =
       voxels: Vec3[];
       gridSize: number;
       axis: OrthoViewAxis;
-      snapOrtho?: boolean; // true smoothly transitions to exact orthographic view
+      snapOrtho?: boolean;
     }
   | {
       mode: 'cube_folding_proof';
       faces: NetFaceSpec[];
-      foldProgress: number; // 0..1
+      foldProgress: number;
+    }
+  | {
+      mode: 'perspective_taking';
+      landmarks: PerspectiveLandmark[];
+      observerAzimuthDeg: number;
+      observerElevationDeg: number;
+      overviewAzimuthDeg: number;
+      snapToObserver: boolean;
+    }
+  | {
+      mode: 'block_assembly';
+      bounds: Vec3;
+      baseVoxels: Vec3[];
+      pieceVoxels: Vec3[];
+      pieceInitialEulerRad: Vec3;
+      showPiece: boolean;
+      assemblyProgress: number;
+    }
+  | {
+      mode: 'octagon_flip';
+      frontStartAngleDeg: number;
+      backAfterHorizFlipAngleDeg: number;
+      moves: OctagonMoveSpec[];
+      stepFloat: number;
+    }
+  | {
+      mode: 'cube_rolling';
+      gridSize: number;
+      pathCells: [number, number][];
+      moves: RollDir[];
+      initialState: RollingCubeFaceState;
+      stepFloat: number;
     };
 
 interface Interactive3DViewportProps {
@@ -62,6 +104,31 @@ const _qStart = new THREE.Quaternion();
 const _qEnd = new THREE.Quaternion();
 const _qCur = new THREE.Quaternion();
 const _targetCamPos = new THREE.Vector3();
+
+function perspectiveOverviewCameraPos(overviewAzimuthDeg: number): THREE.Vector3 {
+  const az = (overviewAzimuthDeg * Math.PI) / 180;
+  const el = (46 * Math.PI) / 180;
+  const R = 7.6;
+  return new THREE.Vector3(
+    R * Math.cos(el) * Math.sin(az),
+    R * Math.sin(el),
+    R * Math.cos(el) * Math.cos(az),
+  );
+}
+
+function perspectiveObserverCameraPos(
+  observerAzimuthDeg: number,
+  observerElevationDeg: number,
+): THREE.Vector3 {
+  const az = (observerAzimuthDeg * Math.PI) / 180;
+  const el = (observerElevationDeg * Math.PI) / 180;
+  const R = 5.4;
+  return new THREE.Vector3(
+    R * Math.cos(el) * Math.sin(az),
+    R * Math.sin(el),
+    R * Math.cos(el) * Math.cos(az),
+  );
+}
 
 export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
   config,
@@ -77,12 +144,14 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     subjectGroup: THREE.Group | null;
     crossSectionRig: CrossSectionRig | null;
     foldingRig: FoldingNetRig | null;
+    assemblyRig: BlockAssemblyRig | null;
+    octagonRig: OctagonFlipRig | null;
+    rollingRig: CubeRollingRig | null;
     requestRender: () => void;
     desiredCamPos: THREE.Vector3 | null;
     isSoftwareGl: boolean;
   } | null>(null);
 
-  // 1. Mount WebGLRenderer once per viewport lifetime
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -123,7 +192,7 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     controls.enableDamping = !isSw;
     controls.dampingFactor = 0.08;
     controls.enablePan = false;
-    controls.minDistance = 4.2;
+    controls.minDistance = 4.0;
     controls.maxDistance = 13.5;
     controls.enabled = allowOrbit;
 
@@ -171,7 +240,6 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
         const st = sceneStateRef.current;
         let needsAnother = false;
 
-        // Smooth camera glide when snapping to orthographic or slice-normal proof
         if (st && st.desiredCamPos) {
           const factor = isSw ? 1 : 1 - Math.exp(-9 * dt);
           camera.position.lerp(st.desiredCamPos, factor);
@@ -227,6 +295,9 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
       subjectGroup: null,
       crossSectionRig: null,
       foldingRig: null,
+      assemblyRig: null,
+      octagonRig: null,
+      rollingRig: null,
       requestRender,
       desiredCamPos: null,
       isSoftwareGl: isSw,
@@ -253,17 +324,20 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     };
   }, []);
 
-  // Update orbit enabled flag dynamically (locked during formal test, unlocked in proof!)
   useEffect(() => {
     const st = sceneStateRef.current;
     if (!st) return;
     st.controls.enabled = allowOrbit;
   }, [allowOrbit]);
 
-  // 2. Rebuild 3D geometry only when the underlying problem geometry changes
   const geometryKey = JSON.stringify(
     config.mode === 'mental_rotation'
-      ? { mode: config.mode, voxels: config.voxels, baseEuler: config.baseEuler }
+      ? {
+          mode: config.mode,
+          voxels: config.voxels,
+          baseEuler: config.baseEuler,
+          showAnchorCube: config.showAnchorCube,
+        }
       : config.mode === 'cross_sections'
         ? {
             mode: config.mode,
@@ -278,7 +352,35 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
               gridSize: config.gridSize,
               axis: config.axis,
             }
-          : { mode: config.mode, faces: config.faces },
+          : config.mode === 'perspective_taking'
+            ? {
+                mode: config.mode,
+                landmarks: config.landmarks,
+                observerAzimuthDeg: config.observerAzimuthDeg,
+                overviewAzimuthDeg: config.overviewAzimuthDeg,
+              }
+            : config.mode === 'block_assembly'
+              ? {
+                  mode: config.mode,
+                  bounds: config.bounds,
+                  baseVoxels: config.baseVoxels,
+                  pieceVoxels: config.pieceVoxels,
+                }
+              : config.mode === 'octagon_flip'
+                ? {
+                    mode: config.mode,
+                    frontStartAngleDeg: config.frontStartAngleDeg,
+                    backAfterHorizFlipAngleDeg: config.backAfterHorizFlipAngleDeg,
+                    moves: config.moves,
+                  }
+                : config.mode === 'cube_rolling'
+                  ? {
+                      mode: config.mode,
+                      gridSize: config.gridSize,
+                      pathCells: config.pathCells,
+                      initialState: config.initialState,
+                    }
+                  : { mode: config.mode, faces: config.faces },
   );
 
   useEffect(() => {
@@ -291,13 +393,16 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
       st.subjectGroup = null;
       st.crossSectionRig = null;
       st.foldingRig = null;
+      st.assemblyRig = null;
+      st.octagonRig = null;
+      st.rollingRig = null;
     }
 
     st.desiredCamPos = null;
     st.controls.target.set(0, 0, 0);
 
     if (config.mode === 'mental_rotation') {
-      const grp = buildPolycubeGroup(config.voxels);
+      const grp = buildPolycubeGroup(config.voxels, config.showAnchorCube);
       grp.rotation.set(...config.baseEuler);
       st.subjectGroup = grp;
       st.scene.add(grp);
@@ -308,13 +413,11 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
         config.solidKind,
         config.planeNormal,
         config.planeConstant,
-        config.planeVisualPos,
-        config.planeVisualEuler,
       );
       st.subjectGroup = rig.root;
       st.crossSectionRig = rig;
       st.scene.add(rig.root);
-      st.camera.position.set(4.9, 3.4, 5.4);
+      st.camera.position.set(4.8, 3.2, 5.2);
       st.camera.lookAt(0, 0, 0);
     } else if (config.mode === 'orthographic') {
       const grp = buildOrthoVoxelGroup(
@@ -324,7 +427,6 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
       );
       st.subjectGroup = grp;
       st.scene.add(grp);
-      // Classic crisp isometric 3/4 view showing Top, Front (+Z), and Right (+X)
       st.camera.position.set(5.4, 4.7, 5.8);
       st.camera.lookAt(0, 0, 0);
     } else if (config.mode === 'cube_folding_proof') {
@@ -332,7 +434,52 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
       st.subjectGroup = rig.root;
       st.foldingRig = rig;
       st.scene.add(rig.root);
-      st.camera.position.set(3.2, 2.5, 5.8);
+      st.camera.position.set(2.8, 2.2, 5.6);
+      st.camera.lookAt(0, 0, 0);
+    } else if (config.mode === 'perspective_taking') {
+      const grp = buildPerspectiveDioramaGroup(
+        config.landmarks,
+        config.observerAzimuthDeg,
+      );
+      st.subjectGroup = grp;
+      st.scene.add(grp);
+      const ov = perspectiveOverviewCameraPos(config.overviewAzimuthDeg);
+      st.camera.position.copy(ov);
+      st.camera.lookAt(0, 0, 0);
+    } else if (config.mode === 'block_assembly') {
+      const rig = buildBlockAssemblyRig(
+        config.bounds,
+        config.baseVoxels,
+        config.pieceVoxels,
+        config.pieceInitialEulerRad,
+      );
+      st.subjectGroup = rig.root;
+      st.assemblyRig = rig;
+      st.scene.add(rig.root);
+      st.camera.position.set(4.8, 4.2, 5.1);
+      st.camera.lookAt(0, 0, 0);
+    } else if (config.mode === 'octagon_flip') {
+      const rig = buildOctagonFlipRig(
+        config.frontStartAngleDeg,
+        config.backAfterHorizFlipAngleDeg,
+        config.moves,
+      );
+      st.subjectGroup = rig.root;
+      st.octagonRig = rig;
+      st.scene.add(rig.root);
+      st.camera.position.set(0.35, 0.3, 6.2);
+      st.camera.lookAt(0, 0, 0);
+    } else if (config.mode === 'cube_rolling') {
+      const rig = buildCubeRollingRig(
+        config.gridSize,
+        config.pathCells,
+        config.moves,
+        config.initialState,
+      );
+      st.subjectGroup = rig.root;
+      st.rollingRig = rig;
+      st.scene.add(rig.root);
+      st.camera.position.set(3.2, 5.4, 5.6);
       st.camera.lookAt(0, 0, 0);
     }
 
@@ -340,7 +487,6 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     st.requestRender();
   }, [geometryKey]);
 
-  // 3. Apply live proof animations (SLERP rotation, slice separation, ortho snap, net fold)
   useEffect(() => {
     const st = sceneStateRef.current;
     if (!st || !st.subjectGroup) return;
@@ -364,12 +510,13 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     } else if (config.mode === 'cross_sections' && st.crossSectionRig) {
       st.crossSectionRig.setSplit(config.splitAmount ?? 0);
       if (config.snapOrthoToSlice) {
-        _targetCamPos
-          .copy(st.crossSectionRig.normal)
-          .multiplyScalar(7.4);
+        _targetCamPos.copy(st.crossSectionRig.normal).multiplyScalar(6.8);
+        if (Math.abs(st.crossSectionRig.normal.y) > 0.98) {
+          _targetCamPos.z += 0.15;
+        }
         st.desiredCamPos = _targetCamPos.clone();
       } else {
-        st.desiredCamPos = new THREE.Vector3(4.9, 3.4, 5.4);
+        st.desiredCamPos = new THREE.Vector3(4.8, 3.2, 5.2);
       }
       st.requestRender();
     } else if (config.mode === 'orthographic') {
@@ -379,7 +526,6 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
         } else if (config.axis === 'right') {
           st.desiredCamPos = new THREE.Vector3(8.6, 0, 0);
         } else {
-          // Top view: slight +Z offset so Three.js camera up aligns Front (+Z) downward cleanly
           st.desiredCamPos = new THREE.Vector3(0, 8.6, 0.05);
         }
       } else {
@@ -389,6 +535,23 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     } else if (config.mode === 'cube_folding_proof' && st.foldingRig) {
       st.foldingRig.setFold(config.foldProgress);
       st.requestRender();
+    } else if (config.mode === 'perspective_taking') {
+      st.desiredCamPos = config.snapToObserver
+        ? perspectiveObserverCameraPos(
+            config.observerAzimuthDeg,
+            config.observerElevationDeg,
+          )
+        : perspectiveOverviewCameraPos(config.overviewAzimuthDeg);
+      st.requestRender();
+    } else if (config.mode === 'block_assembly' && st.assemblyRig) {
+      st.assemblyRig.setAssembly(config.assemblyProgress, config.showPiece);
+      st.requestRender();
+    } else if (config.mode === 'octagon_flip' && st.octagonRig) {
+      st.octagonRig.setStepProgress(config.stepFloat);
+      st.requestRender();
+    } else if (config.mode === 'cube_rolling' && st.rollingRig) {
+      st.rollingRig.setStepProgress(config.stepFloat);
+      st.requestRender();
     }
   }, [
     config.mode === 'mental_rotation' ? config.proofProgress : null,
@@ -396,15 +559,23 @@ export const Interactive3DViewport: React.FC<Interactive3DViewportProps> = ({
     config.mode === 'cross_sections' ? config.snapOrthoToSlice : null,
     config.mode === 'orthographic' ? config.snapOrtho : null,
     config.mode === 'cube_folding_proof' ? config.foldProgress : null,
+    config.mode === 'perspective_taking' ? config.snapToObserver : null,
+    config.mode === 'block_assembly' ? config.showPiece : null,
+    config.mode === 'block_assembly' ? config.assemblyProgress : null,
+    config.mode === 'octagon_flip' ? config.stepFloat : null,
+    config.mode === 'cube_rolling' ? config.stepFloat : null,
   ]);
 
   return (
     <div
       className={`relative w-full ${heightClass} overflow-hidden border border-rule bg-[#FAF9F6]`}
     >
-      <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-      <div className="pointer-events-none absolute bottom-2.5 left-3 text-[11px] font-mono text-ink-muted">
-        {allowOrbit ? 'Drag to orbit · Scroll to zoom' : 'Fixed calibration viewpoint'}
+      <div
+        ref={containerRef}
+        className={`w-full h-full ${allowOrbit ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
+      />
+      <div className="pointer-events-none absolute bottom-2.5 left-3 text-xs text-ink-muted">
+        {allowOrbit ? 'Drag to rotate · Scroll to zoom' : 'View locked while solving'}
       </div>
     </div>
   );

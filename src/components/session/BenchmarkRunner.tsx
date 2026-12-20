@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Clock, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, Clock, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import {
   BenchmarkSession,
   SpatialProblem,
   TrialRecord,
 } from '../../types/spatial';
 import { DOMAINS, DOMAIN_ORDER } from '../../data/domains';
-import { generateBenchmarkBattery } from '../../engine/generators';
+import { BenchmarkTrack, generateBenchmarkBattery } from '../../engine/generators';
 import { buildBenchmarkSession, formatDuration } from '../../engine/psychometrics';
 import { SpatialChoiceStage } from './SpatialChoiceStage';
 import {
@@ -14,27 +14,25 @@ import {
   CanvasSubmissionResult,
   MentalWhiteboardStage,
 } from './MentalCanvasStages';
-import { VividnessSelector } from './VividnessSelector';
 
 interface BenchmarkRunnerProps {
-  collectVividness: boolean;
-  onToggleVividness: (enabled: boolean) => void;
   onComplete: (session: BenchmarkSession) => void;
   onCancel: () => void;
 }
 
+type TimingMode = 'untimed' | 'timed';
+
 export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
-  collectVividness,
-  onToggleVividness,
   onComplete,
   onCancel,
 }) => {
   const [stage, setStage] = useState<'briefing' | 'running'>('briefing');
+  const [track, setTrack] = useState<BenchmarkTrack>('standard');
+  const [timingMode, setTimingMode] = useState<TimingMode>('untimed');
   const [battery, setBattery] = useState<SpatialProblem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [trials, setTrials] = useState<TrialRecord[]>([]);
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
-  const [vividness, setVividness] = useState<number | null>(null);
   const [itemSubmitted, setItemSubmitted] = useState(false);
   const [forceSubmitSignal, setForceSubmitSignal] = useState(0);
   const [confirmAbort, setConfirmAbort] = useState(false);
@@ -46,12 +44,11 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
   const [remainingSec, setRemainingSec] = useState<number>(35);
 
   const startBattery = () => {
-    const items = generateBenchmarkBattery();
+    const items = generateBenchmarkBattery(track);
     setBattery(items);
     setCurrentIndex(0);
     setTrials([]);
     setSelectedChoice(null);
-    setVividness(null);
     setItemSubmitted(false);
     setForceSubmitSignal(0);
     setConfirmAbort(false);
@@ -59,32 +56,30 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
     setStage('running');
   };
 
-  // Initialize per-item timer whenever currentIndex changes
   useEffect(() => {
     if (stage !== 'running' || !problem) return;
     const limitSec = DOMAINS[problem.domain].timeLimitSec[problem.tier];
     setRemainingSec(limitSec);
     setSelectedChoice(null);
-    setVividness(null);
     setItemSubmitted(false);
     setForceSubmitSignal(0);
 
-    // For Mental Whiteboard and Blind Grid, pause response clock until inspect/hold phase finishes
     const isPhased =
       problem.domain === 'mental_whiteboard' || problem.domain === 'blind_grid';
     timerPausedRef.current = isPhased;
     responseStartRef.current = performance.now();
   }, [stage, currentIndex, problem?.id]);
 
-  // Countdown tick
+  // Countdown tick only in timed mode
   useEffect(() => {
-    if (stage !== 'running' || !problem || itemSubmitted) return;
+    if (stage !== 'running' || !problem || itemSubmitted || timingMode !== 'timed') {
+      return;
+    }
     const interval = window.setInterval(() => {
       if (timerPausedRef.current) return;
       setRemainingSec((prev) => {
         if (prev <= 1) {
           window.clearInterval(interval);
-          // Trigger timeout submission
           if (
             problem.domain === 'mental_whiteboard' ||
             problem.domain === 'blind_grid'
@@ -104,7 +99,7 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [stage, currentIndex, problem?.id, itemSubmitted]);
+  }, [stage, currentIndex, problem?.id, itemSubmitted, timingMode]);
 
   const commitTrial = useCallback(
     (outcome: {
@@ -122,7 +117,9 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
       );
       const reactionTimeMs = outcome.timedOut
         ? timeLimitMs
-        : Math.min(timeLimitMs, rawRt);
+        : timingMode === 'timed'
+          ? Math.min(timeLimitMs, rawRt)
+          : rawRt;
 
       const record: TrialRecord = {
         id: `tr_${Date.now()}_${currentIndex}`,
@@ -137,8 +134,6 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
           problem.domain === 'mental_rotation'
             ? problem.angularDisparityDeg
             : undefined,
-        vividnessRating:
-          collectVividness && vividness !== null ? vividness : undefined,
         timestamp: new Date().toISOString(),
       };
 
@@ -159,8 +154,7 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
       problem,
       itemSubmitted,
       currentIndex,
-      collectVividness,
-      vividness,
+      timingMode,
       trials,
       battery.length,
       onComplete,
@@ -197,10 +191,10 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
       commitTrial({
         correct: res.correct,
         partialScore: res.partialScore,
-        timedOut: remainingSec <= 0,
+        timedOut: timingMode === 'timed' && remainingSec <= 0,
       });
     },
-    [commitTrial, remainingSec],
+    [commitTrial, timingMode, remainingSec],
   );
 
   if (stage === 'briefing') {
@@ -208,74 +202,117 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
       <div className="max-w-4xl mx-auto py-8 px-4 sm:px-6">
         <div className="border border-rule bg-white p-6 sm:p-8 space-y-6">
           <div className="space-y-2 border-b border-rule pb-6">
-            <p className="text-xs font-mono text-ink-muted">
-              Standardized Assessment Protocol · 18 Calibrated Items
+            <p className="text-xs text-ink-muted">
+              22 puzzles · 2 from each category
             </p>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink text-balance">
-              Formal Spatial Reasoning &amp; Visualization Benchmark
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
+              Mixed Puzzle Set
             </h1>
             <p className="text-sm sm:text-base text-ink-muted max-w-2xl leading-relaxed">
-              This timed battery evaluates all six spatial and mental imagery dimensions across Foundation, Standard, and Advanced tiers. No hints or mid-test solutions appear until completion so your longitudinal metrics remain psychometrically clean.
+              Work through a full mix of all 11 puzzle types in one sitting. Your accuracy and time for each category are saved locally so you can see which types feel easier or harder over time.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setTrack('standard')}
+              className={`border p-4 text-left transition-colors ${
+                track === 'standard'
+                  ? 'border-blueprint bg-blueprint-soft/50 ring-1 ring-blueprint'
+                  : 'border-rule bg-paper hover:border-rule-strong'
+              }`}
+            >
+              <div className="text-xs text-blueprint mb-1">Levels 1 and 3</div>
+              <div className="text-sm font-semibold text-ink">Standard mix</div>
+              <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+                Starts with simpler puzzles and mixes in harder ones across all 11 categories.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTrack('advanced')}
+              className={`border p-4 text-left transition-colors ${
+                track === 'advanced'
+                  ? 'border-blueprint bg-blueprint-soft/50 ring-1 ring-blueprint'
+                  : 'border-rule bg-paper hover:border-rule-strong'
+              }`}
+            >
+              <div className="text-xs text-blueprint mb-1">Levels 3 and 4</div>
+              <div className="text-sm font-semibold text-ink">Harder mix</div>
+              <p className="text-xs text-ink-muted mt-1 leading-relaxed">
+                Single-color 3D block rotations, diagonal octagon flips, longer die paths, and multi-step grid transforms.
+              </p>
+            </button>
+          </div>
+
+          <div className="border border-rule bg-paper p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-ink">Pacing</p>
+              <p className="text-xs text-ink-muted mt-0.5">
+                Choose Untimed to work at your own pace, or Timed to add a per-puzzle countdown.
+              </p>
+            </div>
+            <div className="flex items-center gap-1 bg-white p-1 border border-rule shrink-0">
+              {(['untimed', 'timed'] as TimingMode[]).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setTimingMode(opt)}
+                  className={`px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
+                    timingMode === opt
+                      ? 'bg-ink text-white font-medium'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {opt === 'untimed' ? 'Untimed' : 'Timed'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {DOMAIN_ORDER.map((id) => {
               const d = DOMAINS[id];
+              const lowT = track === 'advanced' ? 3 : 1;
+              const highT = track === 'advanced' ? 4 : 3;
               return (
-                <div key={id} className="border border-rule bg-paper p-4">
-                  <div className="text-xs font-mono text-ink-muted mb-1">
-                    {d.index} · {d.uttalCategory}
+                <div key={id} className="border border-rule bg-paper p-3.5">
+                  <div className="text-xs text-ink-muted mb-0.5">
+                    {d.category}
                   </div>
-                  <div className="text-sm font-semibold text-ink mb-1">
+                  <div className="text-sm font-medium text-ink mb-0.5">
                     {d.title}
                   </div>
                   <div className="text-xs text-ink-muted">
-                    3 timed items · {d.timeLimitSec[1]}–{d.timeLimitSec[3]}s per item
+                    {timingMode === 'timed'
+                      ? `2 puzzles · ${d.timeLimitSec[lowT]}–${d.timeLimitSec[highT]}s each`
+                      : '2 puzzles · untimed'}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="border border-rule bg-paper p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold text-ink">
-                Metacognitive Vividness Rating (VVIQ Calibration)
-              </p>
-              <p className="text-xs text-ink-muted mt-0.5">
-                Optional 1–5 visual clarity rating bar during each trial to plot your confidence-vs-accuracy calibration curve.
-              </p>
-            </div>
-            <label className="inline-flex items-center gap-2.5 text-xs font-mono text-ink shrink-0 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={collectVividness}
-                onChange={(e) => onToggleVividness(e.target.checked)}
-                className="w-4 h-4 accent-blueprint"
-              />
-              <span>{collectVividness ? 'Enabled' : 'Disabled'}</span>
-            </label>
-          </div>
-
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-            <div className="text-xs font-mono text-ink-muted">
-              Estimated duration: 6–9 minutes · Keyboard keys 1–4 supported
+            <div className="text-xs text-ink-muted">
+              Usually takes 7–10 minutes · Keys 1–4 pick options
             </div>
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={onCancel}
-                className="px-4 py-2.5 text-sm font-medium border border-rule bg-white text-ink hover:bg-parchment transition-colors whitespace-nowrap"
+                className="px-4 py-2.5 text-sm border border-rule bg-white text-ink hover:bg-parchment transition-colors whitespace-nowrap"
               >
-                Return to Lab
+                Back
               </button>
               <button
                 type="button"
                 onClick={startBattery}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-blueprint text-white hover:bg-blueprint-dark transition-colors whitespace-nowrap"
               >
-                Begin Timed Benchmark
+                {timingMode === 'timed' ? 'Start timed set' : 'Start untimed set'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -288,88 +325,84 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
   if (!problem) return null;
 
   const domainMeta = DOMAINS[problem.domain];
-  const isUrgent = remainingSec <= 8 && !timerPausedRef.current;
+  const isUrgent =
+    timingMode === 'timed' && remainingSec <= 8 && !timerPausedRef.current;
 
   return (
     <div className="max-w-6xl mx-auto py-6 px-4 sm:px-6 space-y-5">
-      {/* Assessment Instrument Ribbon */}
       <div className="border border-rule bg-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono">
-          <span className="font-semibold text-ink tabular-nums">
-            Item {String(currentIndex + 1).padStart(2, '0')} / {battery.length}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="font-medium text-ink tabular-nums">
+            Puzzle {currentIndex + 1} of {battery.length}
           </span>
           <span className="text-rule-strong">·</span>
-          <span className="text-ink font-medium">{domainMeta.title}</span>
+          <span className="text-ink">{domainMeta.title}</span>
           <span className="text-rule-strong">·</span>
-          <span className="text-ink-muted">Tier {problem.tier}</span>
+          <span className="text-ink-muted">Level {problem.tier}</span>
         </div>
 
         <div className="flex items-center gap-4">
-          <div
-            className={`inline-flex items-center gap-1.5 font-mono text-sm font-semibold tabular-nums ${
-              isUrgent ? 'text-crimson' : 'text-ink'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>{formatDuration(remainingSec)}</span>
-          </div>
+          {timingMode === 'timed' ? (
+            <div
+              className={`inline-flex items-center gap-1.5 text-sm font-medium tabular-nums ${
+                isUrgent ? 'text-crimson' : 'text-ink'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              <span>{formatDuration(remainingSec)}</span>
+            </div>
+          ) : (
+            <span className="text-xs text-ink-muted">Untimed</span>
+          )}
 
           {!confirmAbort ? (
             <button
               type="button"
               onClick={() => setConfirmAbort(true)}
-              className="text-xs font-medium text-ink-muted hover:text-crimson transition-colors whitespace-nowrap"
+              className="text-xs text-ink-muted hover:text-crimson transition-colors whitespace-nowrap"
             >
-              Exit Test
+              Leave set
             </button>
           ) : (
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-crimson font-medium inline-flex items-center gap-1">
-                <ShieldAlert className="w-3.5 h-3.5" />
-                Discard run?
+              <span className="text-crimson inline-flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Stop this run?
               </span>
               <button
                 type="button"
                 onClick={onCancel}
-                className="px-2.5 py-1 bg-crimson text-white font-medium hover:opacity-90"
+                className="px-2.5 py-1 bg-crimson text-white hover:opacity-90"
               >
-                Discard
+                Leave
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmAbort(false)}
                 className="px-2.5 py-1 border border-rule bg-paper text-ink"
               >
-                Resume
+                Keep going
               </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Progress Hairline */}
       <div className="w-full h-1 bg-parchment overflow-hidden">
         <div
           className="h-full bg-blueprint transition-all duration-200"
-          style={{ width: `${((currentIndex + (itemSubmitted ? 1 : 0)) / battery.length) * 100}%` }}
+          style={{
+            width: `${((currentIndex + (itemSubmitted ? 1 : 0)) / battery.length) * 100}%`,
+          }}
         />
       </div>
 
-      {/* Optional Vividness Pre-Rating Bar */}
-      {collectVividness && (
-        <VividnessSelector
-          value={vividness}
-          onChange={setVividness}
-          disabled={itemSubmitted}
-        />
-      )}
-
-      {/* Active Stimulus Module */}
       {problem.domain === 'mental_whiteboard' ? (
         <MentalWhiteboardStage
           key={problem.id}
           problem={problem}
           mode="benchmark"
+          untimed={timingMode === 'untimed'}
           submitted={itemSubmitted}
           forceSubmitSignal={forceSubmitSignal}
           onReadyForResponse={handleCanvasReady}
@@ -380,6 +413,7 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
           key={problem.id}
           problem={problem}
           mode="benchmark"
+          untimed={timingMode === 'untimed'}
           submitted={itemSubmitted}
           forceSubmitSignal={forceSubmitSignal}
           onReadyForResponse={handleCanvasReady}
@@ -396,11 +430,10 @@ export const BenchmarkRunner: React.FC<BenchmarkRunnerProps> = ({
         />
       )}
 
-      {/* Subtle transition acknowledgement */}
       {itemSubmitted && (
-        <div className="flex items-center justify-end gap-2 text-xs font-mono text-blueprint">
+        <div className="flex items-center justify-end gap-2 text-xs text-blueprint">
           <CheckCircle2 className="w-4 h-4" />
-          <span>Response recorded — advancing to next item</span>
+          <span>Saved — loading next puzzle</span>
         </div>
       )}
     </div>
